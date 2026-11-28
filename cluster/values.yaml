@@ -217,6 +217,13 @@ maas:
   # clusters this is usually data-science-gateway-class rather than
   # openshift-default. Gateway API must be enabled on the cluster.
   gatewayClassName: "openshift-default"
+  # LoadBalancer (cloud, e.g. ROSA where it becomes an ELB with Route53 DNS)
+  # or ClusterIP (Service pinned + exposed via a Route, like everything else
+  # on the cluster). RHDP BareMetal/CNV orders have no cloud load balancer and
+  # no DNS zones, so LoadBalancer leaves the Gateway <pending> forever and the
+  # whole MaaS chain — model, key, seat credentials — never comes up.
+  # Set ClusterIP there. See components/maas/values.yaml for the full finding.
+  gatewayServiceType: "LoadBalancer"
   # A bare OCP cluster has none, and without one the Gateway is accepted
   # but never programmed. Set false to reuse RHOAI's
   # data-science-gateway-class instead.
@@ -256,8 +263,17 @@ maas:
 # Storage
 # ============================================================
 storage:
-  # gp3-csi on ROSA. Changes every PVC in the stack.
-  className: "gp3-csi"
+  # Empty = use the cluster's DEFAULT StorageClass. Leave it empty unless you
+  # have a reason not to: a hardcoded provider class is wrong everywhere that
+  # is not that provider. This defaulted to "gp3-csi" (ROSA/AWS), which does
+  # not exist on RHDP BareMetal/CNV — there the classes are
+  # ocs-external-storagecluster-*. Every PVC in the stack then failed with
+  # ProvisioningFailed "storageclass gp3-csi not found" (473 times on
+  # cluster-sdglg, 2026-11-28). Worse than a clean failure: the Argo sync
+  # parked on a PVC health gate and the LokiStack was never created at all,
+  # so the symptom looked like "Loki is missing", not "storage is wrong".
+  # Templates omit storageClassName entirely when this is empty.
+  className: ""
 
 # ============================================================
 # Components — each one is an ArgoCD Application
@@ -294,7 +310,25 @@ components:
 
   # ODF Multi-Cloud Gateway standalone for Loki's object storage. Wave -20.
   odfMcg:
-    enabled: true
+    # DEFAULT OFF. This installs a standalone MCG (its own OperatorGroup and
+    # its own mcg-operator Subscription) into openshift-storage. Every RHDP /
+    # AgnosticV order ALREADY installs full ODF there, and two installs in one
+    # namespace is not a degraded mode — it is a bricked namespace:
+    #   - two OperatorGroups  -> every CSV fails TooManyOperatorGroups
+    #   - mcg-operator on two channels (theirs stable-4.21, ours stable-4.22)
+    #     -> ConstraintsNotSatisfiable, and OLM stops resolving ANYTHING in
+    #        openshift-storage, including ceph CSI
+    # Observed on cluster-sdglg 2026-11-28: 11 ODF CSVs Failed and the Ceph
+    # CSI drivers would not come back without rebuilding the cluster.
+    #
+    # Turn it on ONLY for a cluster you know has no ODF. When it is off, point
+    # Loki at the existing bucket provisioner instead:
+    #   observability.loki.obcStorageClass: openshift-storage.noobaa.io
+    #
+    # Do NOT try to auto-detect with Helm `lookup`: Argo CD renders manifests
+    # client-side, lookup returns empty, and it would conclude "no ODF" and
+    # install the duplicate anyway.
+    enabled: false
     channel: "stable-4.22"
     # There is no stsWorkaround flag and it is not an omission. The chart
     # owns the NooBaa CR and its own BucketClass/StorageClass, so object
