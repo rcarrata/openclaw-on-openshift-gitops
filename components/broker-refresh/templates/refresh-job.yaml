@@ -165,7 +165,17 @@ spec:
               n=0
               while read -r ns host; do
                 [ -z "${host:-}" ] && continue
-                printf '%s,https://%s\n' "$ns" "$host" >> "$CSV"
+                # Schema is public_host,backend_host,enabled[,namespace], and the
+                # broker SKIPS any line with fewer than three fields and any host
+                # that fails /^[a-z0-9.-]+$/ -- so a scheme is fatal. This used to
+                # write "namespace,https://host", which is two fields with a "://"
+                # in one of them: every line was discarded and /admin/reload replied
+                #   {"error":"no enabled routes found in CSV"}
+                # That format belongs to the older file-based broker; it has never
+                # worked against broker-pg. The broker derives the audience id from
+                # public_host via /^claw-([a-z0-9]+)-/, so public_host must be the
+                # audience Route host, not the namespace.
+                printf '%s,%s,true,%s\n' "$host" "$host" "$ns" >> "$CSV"
                 n=$((n+1))
               # --field-selector, NOT `oc get route NAME -A`: that form is
               # rejected outright --
