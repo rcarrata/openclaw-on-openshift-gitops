@@ -54,6 +54,11 @@ rules:
   # Discover every tenant's audience Route, not just this one's: the
   # CSV is the whole pool, and a partial one would drop the tenants
   # that came before.
+  # Needed to read the seat's #token off the Claw CR; without it the
+  # token lookup returns empty and attendees get a login prompt.
+  - apiGroups: ["claw.sandbox.redhat.com"]
+    resources: ["claws"]
+    verbs: ["get", "list"]
   - apiGroups: ["route.openshift.io"]
     resources: ["routes"]
     verbs: ["get", "list"]
@@ -175,7 +180,19 @@ spec:
                 # worked against broker-pg. The broker derives the audience id from
                 # public_host via /^claw-([a-z0-9]+)-/, so public_host must be the
                 # audience Route host, not the namespace.
-                printf '%s,%s,true,%s\n' "$host" "$host" "$ns" >> "$CSV"
+                # The 5th field is the auth token and it is NOT optional in
+                # practice. The broker redirects to
+                #   https://${public_host}${token_fragment}
+                # so without it an attendee lands on the seat unauthenticated and is
+                # shown a login prompt they have no credentials for. Observed on
+                # cluster-d6vfx: the seat was assigned correctly and simply could
+                # not be used. The token lives on the Claw CR.
+                tok=$(oc get claw instance -n "$ns" -o jsonpath='{.status.url}' 2>/dev/null \
+                       | grep -o '#token=.*' || true)
+                if [ -z "${tok:-}" ]; then
+                  echo "WARNING: no #token for $ns; its seat will ask for a login." >&2
+                fi
+                printf '%s,%s,true,%s,%s\n' "$host" "$host" "$ns" "$tok" >> "$CSV"
                 n=$((n+1))
               # --field-selector, NOT `oc get route NAME -A`: that form is
               # rejected outright --
