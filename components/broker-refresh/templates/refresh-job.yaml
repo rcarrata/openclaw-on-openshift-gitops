@@ -140,10 +140,24 @@ spec:
 
               POD=$(oc get pods -n "$BROKER_NS" -l app="$BROKER_DEPLOY" \
                      --no-headers 2>/dev/null | awk '$3=="Running"{print $1; exit}')
+              # Wait for the broker instead of skipping. This used to warn and
+              # exit 0, which Argo records as SUCCESS -- so a tenant that landed
+              # while the broker was still ImagePullBackOff was never registered,
+              # its Application stayed green, and nothing ever retried. All three
+              # tenants on cluster-d6vfx were invisible to the broker for hours
+              # that way, with the dashboard answering 200 over an empty pool.
+              for i in $(seq 1 40); do
+                POD=$(oc get pods -n "$BROKER_NS" -l app="$BROKER_DEPLOY" \
+                       --no-headers 2>/dev/null | awk '$3=="Running"{print $1; exit}')
+                [ -n "${POD:-}" ] && break
+                [ "$i" = "1" ] && echo "waiting for a Running broker pod in $BROKER_NS"
+                sleep 15
+              done
               if [ -z "${POD:-}" ]; then
-                echo "WARNING: broker has no Running pod; skipping refresh." >&2
-                echo "Re-run by syncing this tenant once the broker is up." >&2
-                exit 0
+                echo "ERROR: broker has no Running pod after 10m." >&2
+                echo "Not exiting 0: that leaves this tenant silently unregistered" >&2
+                echo "behind a green Application." >&2
+                exit 1
               fi
 
               # ---- build the WHOLE pool, not just this tenant ----------
@@ -153,7 +167,13 @@ spec:
                 [ -z "${host:-}" ] && continue
                 printf '%s,https://%s\n' "$ns" "$host" >> "$CSV"
                 n=$((n+1))
-              done < <(oc get route "$ROUTE_NAME" -A \
+              # --field-selector, NOT `oc get route NAME -A`: that form is
+              # rejected outright --
+              #   error: a resource cannot be retrieved by name across all namespaces
+              # -- and the `|| true` swallowed it, so n stayed 0 and this hook
+              # refused to register even with a healthy broker and three audience
+              # Routes present. Verified on cluster-d6vfx 2026-11-30.
+              done < <(oc get route -A --field-selector "metadata.name=${ROUTE_NAME}" \
                         -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.spec.host}{"\n"}{end}' \
                         2>/dev/null || true)
 
