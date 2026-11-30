@@ -185,6 +185,39 @@ spec:
                 exit 1
               fi
 
+              # ---- WAIT FOR OUR OWN TOKEN BEFORE REGISTERING ANYTHING ----
+              #
+              # Every tenant's hook rebuilds the WHOLE pool from whatever
+              # Claw CRs have published .status.url AT THAT MOMENT, warns
+              # about the ones that have not, and used to register them
+              # anyway. Nothing reconciles afterwards, so whoever was still
+              # tokenless when the LAST hook ran stayed tokenless forever.
+              #
+              # Measured on cluster-h6fnn, 10 tenants ordered together:
+              # 7 routes had a token, 3 did not, and all 10 Jobs reported
+              # Complete. Those 3 seats were assigned to attendees and then
+              # asked them for a login they do not have.
+              #
+              # A later tenant's hook repairs earlier tenants as a side
+              # effect -- 4rqmg was warned about and is fine now -- so each
+              # hook only has to guarantee ITS OWN token. Everyone else is
+              # covered by their own run.
+              MY_TOK=""
+              for i in $(seq 1 60); do
+                MY_TOK=$(oc get claw instance -n "$MY_NS" -o jsonpath='{.status.url}' 2>/dev/null \
+                          | grep -o '#token=.*' || true)
+                [ -n "${MY_TOK:-}" ] && break
+                [ "$i" = "1" ] && echo "waiting for $MY_NS to publish its token..."
+                sleep 10
+              done
+              if [ -z "${MY_TOK:-}" ]; then
+                echo "ERROR: $MY_NS never published a #token after 10m." >&2
+                echo "Registering now would put an unusable seat in the pool:" >&2
+                echo "the broker redirects to https://host\${token_fragment} and" >&2
+                echo "the attendee gets a login prompt. Failing instead." >&2
+                exit 1
+              fi
+
               # ---- build the WHOLE pool, not just this tenant ----------
               CSV=$(mktemp)
               n=0
