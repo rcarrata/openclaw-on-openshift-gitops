@@ -110,6 +110,23 @@ Build **FROM** the previous tag so the MLflow prompt-preview patch is inherited
 rather than reapplied, and verify by pulling the pushed image fresh — the
 house rule is *run the image, don't trust the tag*.
 
+**Verified end to end on cluster-ssgm2**, all five seats: runtime log reports
+`9 plugins: … diagnostics-prometheus …`, the endpoint went 404 → 401 (401 is
+the correct answer to an unauthenticated curl; the ServiceMonitor carries a
+Bearer token from `instance-gateway-token`), user-workload monitoring selects
+the ServiceMonitor, and Thanos holds **82 series / 15 metric names** per seat,
+scraped fresh within 30s.
+
+Two things that look like faults and are not. **An idle seat exports exactly
+one metric family** — instruments register lazily on the first diagnostics
+event, so a seat that has not served a turn since its restart serves only
+`openclaw_telemetry_exporter_total`. Measured 1 → 13 families across a single
+agent turn. And `diagnostics.otel.metrics: false` **does not disable this
+plugin**: it builds its own histograms from the diagnostics event bus rather
+than the OTel SDK, so it needs `diagnostics.enabled`, not `otel.metrics`. That
+flag must stay `false` — the MLflow collector is rendered with a traces
+pipeline only, and enabling it would 404 on `/v1/metrics` every interval.
+
 ### A7 — A hook that cannot tell "forbidden" from "absent" must fail
 Hooks check stderr for `forbidden` before concluding a dependency is missing,
 and exit non-zero when it is a permissions problem.

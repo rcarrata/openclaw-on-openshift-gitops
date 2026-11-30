@@ -110,6 +110,14 @@ spec:
           # this chart has always scraped. Bundled in preview8, so this is a
           # plain enable like otel above — NOT spec.plugins, which npm-installs
           # at boot and held a seat at Init:4/5 for 4.5 minutes every restart.
+          #
+          # AN IDLE SEAT EXPORTS ONE METRIC FAMILY, AND THAT IS HEALTHY.
+          # Instruments are registered lazily on the first diagnostics
+          # event, so a seat that has not served a turn since its last
+          # restart serves only openclaw_telemetry_exporter_total -- which
+          # is indistinguishable from "the plugin is broken" if you do not
+          # know. Run one agent turn, then re-scrape: measured 1 -> 13
+          # metric families on cluster-ssgm2, reaching Thanos as 82 series.
           diagnostics-prometheus:
             enabled: true
       gateway:
@@ -226,7 +234,14 @@ spec:
           protocol: http/protobuf
           traces: true
           # Only traces. Metrics and logs have their own paths already,
-          # and MLflow ingests neither.
+          # and MLflow ingests neither -- the collector is rendered with a
+          # traces pipeline ONLY, so flipping these on would POST to
+          # /v1/metrics and take a 404 on every export interval.
+          #
+          # This does NOT gate diagnostics-prometheus, despite the name.
+          # That plugin builds its own histograms off the diagnostics
+          # event bus rather than the OTel SDK, so what it needs is
+          # diagnostics.enabled above -- not otel.metrics.
           metrics: false
           logs: false
           sampleRate: {{ .Values.tracing.sampleRate }}

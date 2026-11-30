@@ -52,9 +52,19 @@ oc exec deploy/instance -n <tenant-ns> -c gateway -- \
 oc port-forward -n openclaw-tracing svc/openclaw-mlflow-collector-monitoring 18888:8888 &
 curl -s localhost:18888/metrics | grep -E 'otelcol_(receiver_accepted|exporter_sent|exporter_send_failed)_spans'
 
-# metrics: the endpoint the ServiceMonitor scrapes
+# metrics: count families at the endpoint, after at least one agent turn.
+# 401 unauthenticated is CORRECT -- the ServiceMonitor sends a Bearer token.
+T=$(oc get secret instance-gateway-token -n <tenant-ns> -o jsonpath='{.data.token}' | base64 -d)
 oc exec deploy/instance -n <tenant-ns> -c gateway -- sh -c \
- "node -e \"fetch('http://localhost:18789/api/diagnostics/prometheus').then(r=>console.log(r.status))\""
+ "node -e \"fetch('http://localhost:18789/api/diagnostics/prometheus',{headers:{Authorization:'Bearer $T'}}).then(r=>r.text()).then(t=>console.log(t.split('\n').filter(l=>l.startsWith('# TYPE')).length+' families'))\""
+# 1 family = idle seat, not a fault. Expect 13 once a turn has run.
+
+# metrics, end to end: the series actually reached the monitoring stack
+TOK=$(oc whoami -t)
+HOST=$(oc get route thanos-querier -n openshift-monitoring -o jsonpath='{.spec.host}')
+curl -sk -H "Authorization: Bearer $TOK" \
+  --data-urlencode 'query=count(group by (__name__) ({__name__=~"openclaw_.+"}))' \
+  "https://$HOST/api/v1/query"
 
 # plugins: trust the RUNTIME line, not the config
 oc logs deploy/instance -n <tenant-ns> -c gateway | grep -oE '\([0-9]+ plugins: [^)]*\)' | tail -1
