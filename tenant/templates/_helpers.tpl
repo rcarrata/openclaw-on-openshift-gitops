@@ -102,7 +102,26 @@ An injected LiteMaaS endpoint wins, because if one was issued the
 tenant is meant to use it. Otherwise the in-cluster gateway.
 */}}
 {{- define "tenant.apiBase" -}}
-{{- if .Values.claws.models.url -}}
+{{/*
+The endpoint MUST match where the key came from. With keys.mint the seat
+mints against this cluster's RHOAI MaaS gateway, so claws.models.url --
+which AgnosticV fills with the RHDP MaaS endpoint -- is the wrong place
+to send it, and the seat gets:
+
+  HTTP 401 Authentication Error, Invalid proxy server token passed.
+  Unable to find token in cache or LiteLLM_VerificationTokenTable
+
+because RHDP MaaS has never seen a key RHOAI MaaS issued. The tenant
+comes up Ready, the model is Ready, and the agent fails on first use.
+Seen on cluster-d6vfx 2026-11-30.
+
+AgnosticV sets models.url deliberately and says so in a comment --
+"NOT what the tenant ends up using by default: see keys.mint" -- having
+assumed it only affects the key. It also picks the endpoint. So honour
+it only when we are NOT minting, i.e. when an injected RHDP MaaS key is
+actually in play.
+*/}}
+{{- if and .Values.claws.models.url (not .Values.keys.mint) -}}
 {{- printf "%s/v1" (.Values.claws.models.url | trimSuffix "/" | trimSuffix "/v1") -}}
 {{- else -}}
 {{- printf "https://%s/v1" (include "tenant.maasGatewayHost" .) -}}
