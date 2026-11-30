@@ -2,7 +2,7 @@
 Mint ONE MaaS key, for this tenant, as this tenant.
 
 This is the step that makes the difference between a demo and a
-namespace full of healthy-looking pods: a Claw whose litellm-api-key
+namespace full of healthy-looking pods: a Claw whose maas-api-key
 secret does not exist sits at CredentialsResolved=False and the tenant
 cannot infer at all. It cannot be a templated Secret -- sk-oai-… keys
 do not exist until the MaaS chain is Ready, so there is no value to

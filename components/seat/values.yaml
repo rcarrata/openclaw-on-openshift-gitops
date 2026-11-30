@@ -61,7 +61,7 @@ maas:
   contextWindow: 262144
   contextTokens: 200000
   maxTokens: 16384
-  keySecretName: "litellm-api-key"
+  keySecretName: "maas-api-key"
   # The per-seat key VALUE. Normally empty: sk-oai-... keys cannot exist
   # until the MaaS chain is Ready, so maas-mint-seat-keys.sh --apply
   # writes them into this secret after the fact. The chart therefore does

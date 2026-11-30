@@ -14,10 +14,17 @@ Injected always (roles/ocp4_workload_field_content/tasks/workload.yml):
   gitops.repoURL         the repo you typed in the order form
   gitops.revision        the branch you typed
   gitops.path            the chart path you typed
-  litemaas.enabled       true only if you ticked the LiteMaaS box
-  litemaas.apiUrl        full URL, e.g. https://litellm-prod.apps.maas…
+  litemaas.enabled       true only if you ticked the MaaS API Keys box
+  litemaas.apiUrl        full URL, e.g. https://maas-rhdp.apps.maas…
   litemaas.apiKey        the virtual key, minted per order, expires
   litemaas.model         the model from the dropdown
+
+THE `litemaas.*` SPELLING IS UPSTREAM'S, NOT OURS. It is the key name
+the RHDP role injects, so the chart has to keep accepting it. Prefer
+`rhdpMaas.*` in anything we write: every helper below reads that first
+and falls back to the injected name. Nothing a workshop attendee can
+see should say "litellm" -- it is an implementation detail of RHDP
+MaaS, and RHOAI MaaS does not use it at all.
   multi_user.num_users   when create_multi_user
   multi_user.users       [{username: user1}, …]
 
@@ -73,19 +80,24 @@ RHDP sets gitops.path from the order form; it still wins when set.
 
 {{/*
 =====================================================================
-MaaS over MaaS, fed from the LiteMaaS virtual key
+MaaS over MaaS, fed from the RHDP MaaS virtual key
 =====================================================================
 The RHDP virtual key IS the upstream credential this demo needs — the
-thing ../.env calls MAAS_UPSTREAM_API_KEY. Ticking "Enable LiteMaaS/MaaS
-API Keys" on the order form is what makes the chain work; without it the
+thing ../.env calls MAAS_UPSTREAM_API_KEY. Ticking "Enable MaaS API
+Keys" on the order form is what makes the chain work; without it the
 MaaSModelRef reaches Ready and the first real inference fails.
+
+Each helper resolves in the same order: our `rhdpMaas.*`, then the
+RHDP-injected `litemaas.*`, then the plain `maas.*` default.
 */}}
 {{- define "openclaw.maasEnabled" -}}
-{{- if or (and .Values.litemaas .Values.litemaas.apiKey) .Values.maas.upstreamApiKey -}}true{{- else -}}false{{- end -}}
+{{- if or (and .Values.rhdpMaas .Values.rhdpMaas.apiKey) (and .Values.litemaas .Values.litemaas.apiKey) .Values.maas.upstreamApiKey -}}true{{- else -}}false{{- end -}}
 {{- end -}}
 
 {{- define "openclaw.maasKey" -}}
-{{- if and .Values.litemaas .Values.litemaas.apiKey -}}
+{{- if and .Values.rhdpMaas .Values.rhdpMaas.apiKey -}}
+{{- .Values.rhdpMaas.apiKey -}}
+{{- else if and .Values.litemaas .Values.litemaas.apiKey -}}
 {{- .Values.litemaas.apiKey -}}
 {{- else -}}
 {{- .Values.maas.upstreamApiKey -}}
@@ -95,14 +107,17 @@ MaaSModelRef reaches Ready and the first real inference fails.
 {{/*
 Upstream endpoint, as an FQDN.
 
-litemaas.apiUrl is a full URL (https://host/…) but ExternalProvider
+The injected apiUrl is a full URL (https://host/…) but ExternalProvider
 rejects anything but a bare FQDN — no scheme, no path. The /v1 belongs
 in the ExternalModel path. Stripping it here rather than asking whoever
 orders the catalog item to strip it.
 */}}
 {{- define "openclaw.maasUpstreamEndpoint" -}}
-{{- if and .Values.litemaas .Values.litemaas.apiUrl -}}
-{{- .Values.litemaas.apiUrl | trimPrefix "https://" | trimPrefix "http://" | splitList "/" | first -}}
+{{- $u := "" -}}
+{{- if and .Values.rhdpMaas .Values.rhdpMaas.apiUrl -}}{{- $u = .Values.rhdpMaas.apiUrl -}}
+{{- else if and .Values.litemaas .Values.litemaas.apiUrl -}}{{- $u = .Values.litemaas.apiUrl -}}{{- end -}}
+{{- if $u -}}
+{{- $u | trimPrefix "https://" | trimPrefix "http://" | splitList "/" | first -}}
 {{- else -}}
 {{- .Values.maas.upstreamEndpoint -}}
 {{- end -}}
@@ -110,7 +125,9 @@ orders the catalog item to strip it.
 
 {{/* Model name. The order form's dropdown wins over values.yaml. */}}
 {{- define "openclaw.maasModel" -}}
-{{- if and .Values.litemaas .Values.litemaas.model -}}
+{{- if and .Values.rhdpMaas .Values.rhdpMaas.model -}}
+{{- .Values.rhdpMaas.model -}}
+{{- else if and .Values.litemaas .Values.litemaas.model -}}
 {{- .Values.litemaas.model -}}
 {{- else -}}
 {{- .Values.maas.model -}}

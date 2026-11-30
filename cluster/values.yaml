@@ -40,14 +40,31 @@ gitops:
 # The shape is fixed by roles/ocp4_workload_field_content. Overriding
 # them here only affects a standalone install.
 
-# Set by ticking "Enable LiteMaaS/MaaS API Keys" on the order form. The
-# virtual key RHDP mints IS this demo's upstream credential: it feeds
-# maas.upstreamApiKey, and litemaas.apiUrl / .model feed the rest of the
-# chain. Without it the MaaS CRs reach Ready and the first real
-# inference fails — see components/maas/templates/model-chain.yaml.
+# RHDP MaaS — the upstream that this demo's own MaaS layer sits on.
+#
+# Set by ticking "Enable MaaS API Keys" on the order form. The virtual
+# key RHDP mints IS this demo's upstream credential: it feeds
+# maas.upstreamApiKey, and apiUrl / model feed the rest of the chain.
+# Without it the MaaS CRs reach Ready and the first real inference
+# fails — see components/maas/templates/model-chain.yaml.
 #
 # It EXPIRES. The order form's duration dropdown (7d / 30d / …) is the
 # life of the whole demo's inference, not just of a login.
+#
+# PREFER THIS KEY in anything we write. `litemaas:` below is the same
+# thing under the name the RHDP role injects.
+rhdpMaas:
+  enabled: false
+  apiUrl: ""
+  apiKey: ""
+  model: ""
+
+# Injected by roles/ocp4_workload_field_content under this exact name,
+# which is upstream's and not ours to choose, so the chart has to keep
+# accepting it. Read by the helpers as a fallback for rhdpMaas above;
+# rhdpMaas wins when both are set. Never surface this spelling to a
+# workshop attendee -- it is an implementation detail of RHDP MaaS, and
+# RHOAI MaaS does not use it at all.
 litemaas:
   enabled: false
   apiUrl: ""
@@ -178,13 +195,13 @@ images:
 # MaaS over MaaS
 # ============================================================
 maas:
-  # All three of these are normally supplied by litemaas.* above when
+  # All three of these are normally supplied by rhdpMaas.* above when
   # ordered through RHDP. Set them only for a standalone install.
   #
   # The key: without it there is no model and no seat can infer.
   upstreamApiKey: ""
   # FQDN ONLY. No scheme, no path — the CRD rejects "https://host/v1".
-  # (litemaas.apiUrl is a full URL; the helper strips it for you.)
+  # (the injected apiUrl is a full URL; the helper strips it for you.)
   upstreamEndpoint: "maas-rhdp.apps.maas.redhatworkshops.io"
   model: "qwen3-235b-a22b"
   # Fleet-wide pool when seats share one key, per-seat once
@@ -443,7 +460,7 @@ components:
     # Looked up and patched in by the hook. Pin it only to skip that.
     experimentId: ""
 
-  # Mint a MaaS key per seat and write it into litellm-api-key.
+  # Mint a MaaS key per seat and write it into maas-api-key.
   #
   # This is what made the demo non-functional out of the box: without a
   # key the Claw sits at CredentialsResolved=False. The Job is

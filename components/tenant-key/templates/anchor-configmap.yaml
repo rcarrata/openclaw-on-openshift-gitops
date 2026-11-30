@@ -37,5 +37,5 @@ data:
   mintedAsTenant: {{ .Values.keys.asTenant | quote }}
   note: |
     The key itself is never recorded here. This is the configuration it
-    was minted against; the key lives in the litellm-api-key secret and
+    was minted against; the key lives in the maas-api-key secret and
     is create-if-absent, never rewritten.

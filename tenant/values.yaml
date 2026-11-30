@@ -32,7 +32,7 @@ claws:
     # The MaaS endpoint the seat calls. Empty falls back to the
     # in-cluster gateway, which is the one the demo is about.
     url: ""
-    # A LiteMaaS virtual key issued at order time. Empty means the seat
+    # An RHDP MaaS virtual key issued at order time. Empty means the seat
     # mints its own against the in-cluster gateway — see keys.mint.
     apiToken: ""
 
@@ -94,7 +94,7 @@ keys:
   # claws.models.apiToken is empty.
   #
   # WHY MINTING IS STILL THE DEFAULT even though AgnosticV can hand us a
-  # LiteMaaS key: an injected key talks to upstream LiteMaaS directly
+  # RHDP MaaS key: an injected key talks to RHDP MaaS directly
   # and bypasses the in-cluster gateway, so per-tenant quota and the
   # MaaS usage metrics — most of what the demo shows — never see the
   # traffic. Inject a key when you want the tenant to work without the
@@ -110,7 +110,7 @@ maas:
   # The in-cluster gateway. Empty derives it from cluster.appsDomain.
   gatewayHost: ""
   model: "qwen3-235b-a22b"
-  keySecretName: "litellm-api-key"
+  keySecretName: "maas-api-key"
   keyExpirationDays: 30
   contextWindow: 262144
   contextTokens: 200000

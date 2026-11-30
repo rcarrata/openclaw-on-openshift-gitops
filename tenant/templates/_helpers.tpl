@@ -83,7 +83,7 @@ derive from.
 The in-cluster MaaS gateway host.
 
 Deliberately NOT the same thing as claws.models.url, which is an
-upstream LiteMaaS endpoint when the catalog item injects one. Keeping
+upstream RHDP MaaS endpoint when the catalog item injects one. Keeping
 them separate is what lets a tenant fall back to upstream without the
 rest of the chart pretending the gateway is there.
 */}}
@@ -98,7 +98,7 @@ rest of the chart pretending the gateway is there.
 {{/*
 What the seat uses as its OpenAI-compatible base URL.
 
-An injected LiteMaaS endpoint wins, because if one was issued the
+An injected RHDP MaaS endpoint wins, because if one was issued the
 tenant is meant to use it. Otherwise the in-cluster gateway.
 */}}
 {{- define "tenant.apiBase" -}}

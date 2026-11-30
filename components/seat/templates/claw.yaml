@@ -53,7 +53,7 @@ spec:
   image: {{ .Values.images.openclaw | quote }}
   # Token auth is the default — no spec.auth needed.
   credentials:
-    - name: litellm
+    - name: maas
       type: bearer
       secretRef:
         - name: {{ .Values.maas.keySecretName }}
@@ -77,7 +77,7 @@ spec:
   customProviders:
     - name: openai
       baseUrl: {{ .Values.maas.apiBase | quote }}
-      credentialRef: litellm
+      credentialRef: maas
       api: openai-completions
       models:
         - name: {{ .Values.maas.model }}
