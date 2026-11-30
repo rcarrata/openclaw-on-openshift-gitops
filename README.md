@@ -41,3 +41,16 @@ Consequences worth knowing before copying anything between them:
 copied from the demo repo so this repo is self-contained — the skills
 injection hook fetches them from *this* repo at the Application's own
 revision. They have to be re-synced by hand when the demo repo changes.
+
+## Working on this
+
+| file | what it holds |
+| --- | --- |
+| `AGENTS.md` | orientation for any agent or human — gotchas, platform assumptions, what to verify. **Start here.** |
+| `ADR.md` | settled architecture decisions, with the evidence for each |
+| `HANDOFF.md` | how to contribute, how to verify a cluster, what is still open |
+| `CLAUDE.md` | Claude Code wiring only; the substance lives in the three above |
+| `HANDOFF-*.md` | in-flight findings, one per topic, deleted once settled |
+
+`main` is live: both AgnosticV catalog items bootstrap `repo_revision: main`,
+so a push changes the next cluster order.
