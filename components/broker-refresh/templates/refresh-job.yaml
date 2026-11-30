@@ -56,6 +56,15 @@ rules:
   # that came before.
   # Needed to read the seat's #token off the Claw CR; without it the
   # token lookup returns empty and attendees get a login prompt.
+  - apiGroups: ["apps"]
+    # The script gates everything on `oc get deployment <broker>`.
+    # Without this the call is Forbidden, and `if ! oc get` cannot tell
+    # Forbidden from absent -- so the hook announced "No broker ...
+    # nothing to refresh" and exited 0 on a cluster whose broker was
+    # running fine. Five tenants on cluster-ssgm2 silently never
+    # registered that way, behind five green Applications.
+    resources: ["deployments"]
+    verbs: ["get", "list"]
   - apiGroups: ["claw.sandbox.redhat.com"]
     resources: ["claws"]
     verbs: ["get", "list"]
@@ -112,7 +121,9 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   backoffLimit: 3
-  ttlSecondsAfterFinished: 3600
+  # 24h, not 1h: these Jobs self-deleted before anyone could read
+  # why registration failed, leaving only a green Application.
+  ttlSecondsAfterFinished: 86400
   template:
     spec:
       serviceAccountName: broker-refresh
@@ -135,6 +146,15 @@ spec:
             - |
               set -uo pipefail   # not -e: this reports rather than aborts
 
+              # Separate "cannot see it" from "is not there".
+              ERR=$(oc get deployment "$BROKER_DEPLOY" -n "$BROKER_NS" 2>&1 >/dev/null)
+              if printf '%s' "$ERR" | grep -qiE 'forbidden|cannot get|cannot list'; then
+                echo "ERROR: not allowed to read deployment/$BROKER_DEPLOY in $BROKER_NS." >&2
+                echo "       $ERR" >&2
+                echo "RBAC gap, not a missing broker. Failing rather than leaving" >&2
+                echo "this tenant unregistered behind a green Application." >&2
+                exit 1
+              fi
               if ! oc get deployment "$BROKER_DEPLOY" -n "$BROKER_NS" >/dev/null 2>&1; then
                 echo "No broker in $BROKER_NS — nothing to refresh."
                 echo "This tenant is fully functional without it; the broker"
