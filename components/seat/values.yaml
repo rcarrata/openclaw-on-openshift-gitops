@@ -45,7 +45,12 @@ mcp:
       port: 9004
 
 images:
-  openclaw: "quay.io/bluesman/openclaw:2026.6.35-mlflow-preview7"
+  # preview8 = preview7 + @openclaw/diagnostics-prometheus bundled as a stock
+  # extension. preview7 had only diagnostics-otel, so the ServiceMonitor this
+  # chart already ships scraped /api/diagnostics/prometheus and got a 404 on
+  # every seat. Built FROM preview7, so the MLflow prompt-preview patch and
+  # trace-noise suppression are inherited unchanged.
+  openclaw: "quay.io/bluesman/openclaw:2026.6.35-mlflow-preview8"
   # .dockerconfigjson for a private prefix. Empty = anonymous pulls.
   pullSecret: ""
   pullSecretName: "fantaco-registry"

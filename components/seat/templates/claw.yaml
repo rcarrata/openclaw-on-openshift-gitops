@@ -106,6 +106,12 @@ spec:
             enabled: true
             hooks:
               allowConversationAccess: true
+          # Serves /api/diagnostics/prometheus, which the ServiceMonitor in
+          # this chart has always scraped. Bundled in preview8, so this is a
+          # plain enable like otel above — NOT spec.plugins, which npm-installs
+          # at boot and held a seat at Init:4/5 for 4.5 minutes every restart.
+          diagnostics-prometheus:
+            enabled: true
       gateway:
         controlUi:
           # Attendees reach the gateway through the audience Route, so
