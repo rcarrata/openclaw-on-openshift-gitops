@@ -12,12 +12,40 @@ are already settled, and `HANDOFF.md` for how to leave work for the next person.
 Two Argo app-of-apps for the **tenant** strategy of the OpenClaw demo: one
 shared cluster, one namespace per order. `README.md` has the chart layout.
 
-It is **not** the only deployment of this demo. The all-in-one variant (one
-cluster, N seats) lives in `blues-man/fantaco-redhat-summit-2026` under
-`clawoperator-openclaw/gitops`, and the script-driven fleet lives beside it in
-`clawoperator-openclaw/*.sh`. They are deliberately not mirrored. When you fix
-something here, ask whether the other two need it; often they do not, because
-the scripts solve the same problem differently.
+It is **not** the only deployment of this demo. There are **three**, and they
+drift silently:
+
+| | where | model |
+| --- | --- | --- |
+| scripts fleet | `blues-man/fantaco-redhat-summit-2026`, `clawoperator-openclaw/*.sh` | one cluster, N seats, imperative |
+| all-in-one GitOps | same repo, branch `feat/gitops-openclaw-demo`, `clawoperator-openclaw/gitops` | one cluster, N seats, Argo |
+| tenant GitOps | **this repo**, `main` | one namespace per RHDP order |
+
+They are deliberately not mirrored — the scripts often solve a problem
+differently, and event-day tooling (audience reset, skill contest) has no
+meaning in the tenant model. But **anything attendee-visible must match in all
+three**, or the same bug gets diagnosed three times. Names agreed across them:
+the `maas-api-key` Secret, the `maas` Claw credential, the preview8 image.
+
+### Direction (30 Nov 2026)
+
+The target shape is **one big all-in-one cluster, nodes scaled to user count**,
+which is what `feat/gitops-openclaw-demo` builds. The tenant-per-order model is
+expected to be retired once an AgnosticV item exists that scales nodes by user
+count. Until then all three are maintained.
+
+Multi-cluster was evaluated and rejected: `update-broker-ocp.sh` genuinely
+supports it (`clusters.csv`, routes merged into one hub broker), but it needs a
+workstation holding a logged-in kubeconfig per cluster and a re-run after every
+seat change. Argo cannot do that step, so it is not something to hand a
+presenter. Note this repo's `broker-refresh` is an in-cluster PostSync hook
+using `oc get route -A` — it can only ever see its own cluster.
+
+Sizing, measured on cluster-h6fnn with 10 tenants: **12 pods per seat**, 0.59
+CPU and 2.73 GiB requests, on a ~396-pod platform baseline. **Pods bind before
+CPU or memory** — `nodes = ceil((396 + 12 * users) / (250 * 0.85))`, so ~7.5
+nodes of 16c/62Gi at 100 users. The cheapest lever is raising kubelet `maxPods`
+above the 250 default, not adding nodes.
 
 ## Where the truth lives
 
