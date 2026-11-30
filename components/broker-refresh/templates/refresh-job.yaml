@@ -230,7 +230,14 @@ spec:
                 echo "take every existing tenant off the dashboard, so stopping." >&2
                 exit 1
               fi
-              if ! grep -q "^${MY_NS}," "$CSV"; then
+              # Field 4 is the namespace, not field 1. This used to be
+              #   grep -q "^${MY_NS},"
+              # which was correct when a line was "ns,https://host" and became
+              # silently wrong when the schema changed to
+              #   public_host,backend_host,enabled,namespace,token
+              # Every tenant then "had no audience route" and refused to register,
+              # while five audience Routes sat in plain sight.
+              if ! awk -F, -v ns="$MY_NS" '$4==ns{found=1} END{exit !found}' "$CSV"; then
                 echo "ERROR: this tenant ($MY_NS) has no '$ROUTE_NAME' route." >&2
                 echo "Refusing to refresh: the hook ran before the Route existed." >&2
                 exit 1
