@@ -16,12 +16,6 @@ observability:
     #     -o jsonpath='{.status.defaultChannel}'
     channel: "stable-6.7"
     obcName: "loki-bucket"
-    # Creates the console "Logs" tab (UIPlugin type: Logging). Without it
-    # the LokiStack is Ready and queryable but no tab appears.
-    uiPlugin: true
-    namespace: "openshift-logging"
-    stackName: "logging-loki"
-    logsLimit: 50
     # Must name a bucket provisioner that EXISTS on the cluster.
     # openshift-storage.noobaa.io is what an AgnosticV/RHDP ODF install
     # provides, and is the right default because components.odfMcg is now

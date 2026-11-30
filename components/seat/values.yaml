@@ -44,12 +44,6 @@ mcp:
       service: mcp-sales-order-service
       port: 9004
 
-# Claw plugins to enable. Stock plugins ship disabled in the image.
-# diagnostics-otel is what exports OTLP traces; without it the otel
-# config is inert.
-plugins:
-  - diagnostics-otel
-
 images:
   openclaw: "quay.io/bluesman/openclaw:2026.6.35-mlflow-preview7"
   # .dockerconfigjson for a private prefix. Empty = anonymous pulls.
