@@ -107,7 +107,10 @@ deployer:
 # ============================================================
 images:
   # The MLflow prompt-preview patched gateway. Not in the project org.
-  openclaw: "quay.io/bluesman/openclaw:2026.6.35-mlflow-preview7"
+  # preview8 = preview7 + bundled @openclaw/diagnostics-prometheus.
+  # THIRD copy of this pin (cluster, tenant, components/seat). They must
+  # move together; the tenant one wins for seats.
+  openclaw: "quay.io/bluesman/openclaw:2026.6.35-mlflow-preview8"
 
   # QUAY, as of 0f6584e (19 Nov). This flipped twice in one day and the
   # history is the point: quay originally carried its own 2026-10-23
