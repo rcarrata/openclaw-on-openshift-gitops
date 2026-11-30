@@ -84,6 +84,28 @@ spec:
           alias: {{ .Values.maas.model }}
   config:
     raw:
+      plugins:
+        entries:
+          # diagnostics-otel ships IN THE IMAGE but DISABLED, so a seat
+          # with diagnostics.otel.enabled=true still exports nothing: the
+          # config describes an exporter that was never loaded. openclaw.json
+          # showed `plugins: {}` and MLflow stayed empty under real traffic,
+          # with the collector reachable and the NetworkPolicy allowing it.
+          #
+          # Enable it HERE, via spec.config.raw, not via spec.plugins.
+          # spec.plugins INSTALLS from npm and the operator appends the
+          # image tag as the version, so with a custom tag it becomes
+          #   Downloading diagnostics-otel@2026.6.35-mlflow-preview7…
+          #   Package not found on npm
+          # and init-plugins CrashLoopBackOffs the whole seat. That took
+          # all three seats down on cluster-d6vfx before being reverted.
+          #
+          # Verified on cluster-d6vfx: collector counters went to
+          # receiver_accepted_spans=4, exporter_sent_spans=4, 0 failed.
+          diagnostics-otel:
+            enabled: true
+            hooks:
+              allowConversationAccess: true
       gateway:
         controlUi:
           # Attendees reach the gateway through the audience Route, so
