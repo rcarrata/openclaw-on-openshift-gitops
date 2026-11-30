@@ -379,6 +379,15 @@ components:
   # cluster-wide, so it registers a single seat as exemplar rather than
   # N x 3 near-identical entries. Wave 20.
   mcpCatalog:
+    # ON by default. This component carries TWO things: the Gen AI studio
+    # MCP catalog (needs exemplarNamespace, skipped without it) and the
+    # RHOAI dashboard feature flags — externalModels, genAiStudio,
+    # modelAsService, promptManagement, mcpRegistry, observabilityDashboard.
+    # Disabling it to avoid the first also silently dropped the second, which
+    # is why AI hub -> Models -> Deployments had no "External models" tab and
+    # the RHDP MaaS model looked missing. The catalog now skips itself when
+    # there is no exemplar, so leaving this on is safe at cluster-install
+    # time and the flags get set regardless.
     enabled: true
     # ONE namespace whose MCP servers the catalog entries point at.
     #
