@@ -51,6 +51,17 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
   image: {{ .Values.images.openclaw | quote }}
+  # diagnostics.otel below only CONFIGURES the exporter; the plugin that
+  # actually emits OTLP ships disabled in the image, so without this the
+  # seat reports diagnostics.otel.enabled=true, the collector is reachable,
+  # the NetworkPolicy allows it, and not one span is ever sent. Observed on
+  # cluster-d6vfx: `plugins: {}` in openclaw.json and an empty MLflow
+  # experiment after real agent traffic.
+  #
+  # diagnostics-prometheus is NOT listed: it is not bundled in this image
+  # (the scripts npm-install it), so naming it here would fail to resolve.
+  # Seat metrics therefore stay off until the image carries it.
+  plugins: {{ .Values.plugins | toJson }}
   # Token auth is the default — no spec.auth needed.
   credentials:
     - name: litellm
