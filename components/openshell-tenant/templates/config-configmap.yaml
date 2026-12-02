@@ -44,9 +44,12 @@ data:
             baseUrl: {{ include "openshellTenant.apiBase" . | quote }},
             api: "openai-completions",
             apiKey: "${MAAS_API_KEY}",
-            contextWindow: {{ .Values.maas.contextWindow }},
-            contextTokens: {{ .Values.maas.contextTokens }},
-            maxTokens: {{ .Values.maas.maxTokens }},
+            // NO provider-level contextWindow / contextTokens / maxTokens.
+            // They are set per model below, and `openclaw config validate`
+            // rewrites the provider-level copies away:
+            //   "Removed models.providers.openai.contextTokens after baking
+            //    it into explicit model entries"
+            // so carrying them here only produces warnings.
             models: [
               {
                 id: {{ $model | quote }},
@@ -75,11 +78,27 @@ data:
 
       // ---- agents ----------------------------------------------------------
       agents: {
+        // REQUIRED FOR A TWO-AGENT ROSTER. Without it the CLI refuses the
+        // config outright: "multi-agent rosters require
+        // agents.ownership=\"explicit\" or one legacy default=true marker".
+        ownership: "explicit",
         defaults: {
           model: { primary: {{ $modelKey | quote }}, fallbacks: [] },
           models: { {{ $modelKey | quote }}: { alias: {{ $model | quote }} } },
           workspace: {{ $ws | quote }},
-          memorySearch: { enabled: false },
+          // NO memorySearch HERE, although components/seat/templates/claw.yaml
+          // sets agents.defaults.memorySearch.enabled and the OPERATOR accepts
+          // it. The 2026.9.8 CLI rejects the whole file:
+          //   agents.defaults: Unrecognized key: "memorySearch"
+          // and then loads NONE of it -- the setup wizard reports "No key
+          // settings detected" and `openclaw` refuses to start. The operator
+          // path and the CLI path do not validate the same way, so a config
+          // that works in a Claw CR is not automatically valid here.
+          //
+          // systemAgent NAMES THE OWNER of ambient work. Without it a
+          // two-agent roster warns that heartbeats and model inspection have
+          // no owner, and `openclaw models list` refuses without --agent.
+          systemAgent: { agentId: "main" },
         },
         // DECLARE BOTH, OR THE SEEDED SKILLS ARE INVISIBLE.
         //
@@ -92,10 +111,13 @@ data:
         //
         // This array is replaced wholesale, not appended to, so declaring only
         // one would drop the other.
-        list: [
-          { id: "default", name: "OpenClaw Assistant", workspace: {{ $ws | quote }} },
-          { id: "main", name: "OpenClaw Assistant", workspace: {{ $ws | quote }} },
-        ],
+        // KEYED `entries`, NOT `list`. `agents.list` is the legacy shape; the
+        // validator silently migrates it ("Moved agents.list to keyed
+        // agents.entries"), so writing it directly avoids a rewrite on load.
+        entries: {
+          default: { name: "OpenClaw Assistant", workspace: {{ $ws | quote }} },
+          main:    { name: "OpenClaw Assistant", workspace: {{ $ws | quote }} },
+        },
       },
     {{- if .Values.mcp.enabled }}
 

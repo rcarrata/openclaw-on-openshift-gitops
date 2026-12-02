@@ -245,6 +245,7 @@ spec:
                   --env-from MAAS_API_KEY \
                   --env "OPENCLAW_SANDBOX_NAME=${S}" \
                   --env "OPENCLAW_SANDBOX_DIVISION=${DIVISION}" \
+                  --env "HOME=/sandbox" \
                   --label "demo.redhat.com/application=openclaw-on-openshift" \
                   --label "tenant=${TENANT_NS}" \
                   --label "agent=openclaw" \
@@ -369,6 +370,26 @@ spec:
                 ""|*nsupported*|*"not found"*|*rror*)
                     fail "${S}: openclaw does not run inside the sandbox: ${V:-<no output>}" ;;
                 *)  note "${S}: openclaw ${V}" ;;
+              esac
+              # DOES OPENCLAW ACCEPT THE CONFIG? `--version` never reads it and
+              # `openclaw doctor` does not report schema errors either, so both
+              # pass over a config the agent cannot load. This shipped once in
+              # exactly that state: a file that was present, non-empty and valid
+              # JSON5, which the 2026.9.8 CLI then rejected on one unrecognized
+              # key -- so the first thing a viewer saw in the Console terminal
+              # was "Config invalid. Run `openclaw doctor --fix`".
+              #
+              # HOME is set explicitly because openclaw resolves its config as
+              # $HOME/.openclaw/openclaw.json. The Console terminal starts with
+              # HOME=/sandbox, but a plain exec can land with HOME=/, where
+              # `config validate` reports "Config file not found" and says
+              # nothing about the file this hook just wrote.
+              CV=$(openshell sandbox exec --name "$S" -- \
+                     env HOME=/sandbox openclaw config validate 2>&1 | tr -d '\r')
+              case "$CV" in
+                *"Config valid"*) note "${S}: config validates" ;;
+                *) fail "${S}: openclaw REJECTS its config:"
+                   printf '%s\n' "$CV" | sed 's/^/      /' >&2 ;;
               esac
               # The key must be in the sandbox environment, but must NOT be
               # echoed. Length only.

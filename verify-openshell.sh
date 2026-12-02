@@ -166,6 +166,17 @@ for T in $TENANTS; do
       esac
       oshw "$WS" "openshell sandbox exec --name $S -- test -s /sandbox/.openclaw/openclaw.json" >/dev/null 2>&1 \
         && ok "$S config present" || bad "$S config present"
+      # PRESENT IS NOT VALID. `openclaw --version` does not read the config and
+      # `openclaw doctor` does not report schema errors, so a config the agent
+      # flatly refuses passes every check above. Ask the agent itself.
+      # HOME is explicit: openclaw resolves $HOME/.openclaw/openclaw.json, and
+      # an exec that lands with HOME=/ reports the file missing instead of
+      # checking the one that is there.
+      CV=$(oshw "$WS" "openshell sandbox exec --name $S -- env HOME=/sandbox openclaw config validate" | tr -d '\r')
+      case "$CV" in
+        *"Config valid"*) ok "$S openclaw accepts its config" ;;
+        *) bad "$S openclaw accepts its config" "$(printf '%s' "$CV" | grep -iE 'unrecognized|require|not found|needs correction' | head -2 | tr '\n' ' ')" ;;
+      esac
       # Length only. Never print a live credential.
       KL=$(oshw "$WS" "openshell sandbox exec --name $S -- sh -c 'printf %s \"\${MAAS_API_KEY:-}\" | wc -c'" | tr -d ' \r')
       [ "${KL:-0}" -gt 0 ] 2>/dev/null \
