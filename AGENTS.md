@@ -173,6 +173,26 @@ OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
   green and the fourth silently does nothing. Check
   `oc get appproject tenants -n openshift-gitops -o jsonpath='{.spec.sourceRepos}'`
   before concluding the chart is at fault.
+- **A fix confined to a HOOK does not deploy.** Argo does not count hook
+  resources as managed, so changing only the provision Job's script leaves the
+  Application trivially `Synced` at the new revision: no sync operation runs,
+  the PostSync hook never fires, and the fix sits in git looking shipped.
+  Measured: a hook fix synced at the right commit while the sandboxes kept the
+  old behaviour, and the Application reported Synced/Healthy/Succeeded
+  throughout. The Job-name checksum does not save you -- a new Job name still
+  only takes effect during a sync. Something MANAGED has to change, which is
+  why both of this chart's ConfigMaps now carry
+  `openshell.redhat.com/chart-version`: bump `Chart.yaml` when you touch the
+  hook and the ConfigMaps go OutOfSync, which makes Argo sync, which runs the
+  hook. Same reason `components/broker-refresh` carries an anchor ConfigMap.
+- **`/sandbox` is mode 2775, and setgid on a directory is INHERITED.** So a
+  directory openclaw creates with mode 700 lands as 2700, and openclaw refuses
+  its own secret directory: `history failed: Private secret directory ... has
+  insecure permissions 2700`. The TUI still starts and then repeats "session
+  history not ready" forever, which reads like a gateway fault. `/sandbox`
+  itself is root-owned and cannot be chmod'ed from inside, but inheritance is
+  only from the immediate parent, so clearing setgid on `/sandbox/.openclaw` is
+  enough for everything created under it.
 - **A config the OPERATOR accepts is not automatically valid for the CLI.**
   `components/seat/templates/claw.yaml` sets `agents.defaults.memorySearch`,
   and the claw-operator is fine with it. The 2026.9.8 CLI rejects the entire
