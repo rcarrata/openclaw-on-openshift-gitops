@@ -530,6 +530,11 @@ components:
     # TREAT AS UN-ROTATABLE. Changing this value orphans the credential store;
     # recovery means deleting the store from the gateway PVC and recreating
     # every sandbox.
+    #
+    # EMPTY MEANS "let the chart generate it", which is the regenerating
+    # behaviour above and is correct only outside Argo. It is one knob rather
+    # than a knob plus an enable flag because the two could disagree, and a
+    # gateway pointed at a Secret no hook minted sits in ContainerCreating.
     credentialKekSecret: "openshell-credential-kek"
 
   # The central dashboard: every tenant's workspace, every sandbox, and the

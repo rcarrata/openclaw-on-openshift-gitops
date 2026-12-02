@@ -33,5 +33,4 @@ data:
   chartVersion: {{ .Chart.Version | quote }}
   gatewayCliVersion: {{ .Values.openshell.cliVersion | quote }}
   jwtSecretName: {{ .Values.jwt.secretName | quote }}
-  credentialKekSecretName: {{ .Values.credentialStorage.secretName | quote }}
-  credentialKekEnabled: {{ .Values.credentialStorage.enabled | quote }}
+  credentialKekSecretName: {{ .Values.credentialStorage.secretName | default "<chart-generated, regenerates every sync>" | quote }}

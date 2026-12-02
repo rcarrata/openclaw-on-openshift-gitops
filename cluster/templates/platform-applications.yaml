@@ -897,6 +897,7 @@ spec:
             # both off above -- so without that hook NOTHING creates this
             # Secret and the gateway pod never starts.
             signingSecretName: openshell-jwt-keys
+{{- with .Values.components.openshell.credentialKekSecret }}
           credentialStorage:
             # THE CHART CANNOT KEEP THIS KEY STABLE UNDER ARGO, AND SILENTLY
             # DOES NOT. Its own template mints `randBytes 32` and reuses an
@@ -914,7 +915,8 @@ spec:
             # StatefulSet at the Secret the create-if-absent hook in
             # components/openshell mints once. _helpers.tpl:318 calls this the
             # path "for GitOps / helm-template workflows" -- upstream knows.
-            existingSecret: {{ .Values.components.openshell.credentialKekSecret | quote }}
+            existingSecret: {{ . | quote }}
+{{- end }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Values.components.openshell.namespace | default "openshell" }}

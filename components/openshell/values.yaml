@@ -73,7 +73,12 @@ jwt:
 # the two must agree or the StatefulSet mounts a Secret nothing created and the
 # pod sits in ContainerCreating. Grep for both before renaming.
 credentialStorage:
-  enabled: true
+  # THE NAME IS THE SWITCH. Empty disables the hook and falls back to the
+  # chart's own generated Secret, which is the regenerate-every-sync behaviour
+  # described above -- correct only for a non-Argo install. There is no separate
+  # `enabled` flag on purpose: a flag that can disagree with the name forwarded
+  # to the gateway would mount a Secret nothing created and leave the pod in
+  # ContainerCreating.
   secretName: "openshell-credential-kek"
   # Fixed by the gateway chart (_helpers.tpl: credentialStorageKeyEncryptionKeySecretKey
   # returns this literal). Not ours to choose.
