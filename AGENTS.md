@@ -173,6 +173,19 @@ OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
   green and the fourth silently does nothing. Check
   `oc get appproject tenants -n openshift-gitops -o jsonpath='{.spec.sourceRepos}'`
   before concluding the chart is at fault.
+- **A DENY assertion passes when the thing under test is simply gone.** The
+  egress checks classify curl exit 000 as "the supervisor refused the
+  connection", but a dead sandbox, a failed exec and an unreachable gateway all
+  exit 000 too. Measured on cluster-dm7hf when a control-plane node went
+  NotReady and every sandbox pod was at ContainerStatusUnknown:
+  `verify-openshell.sh` reported **PASS** for all three deny-by-default
+  assertions -- "api.github.com refused", "pastebin refused" twice -- while
+  nothing was running at all. This is the forbidden-versus-absent confusion
+  from the top of this file, in the checker rather than in a hook, and it fails
+  in the dangerous direction: a dead cluster looks like a well-enforced policy.
+  Every refusal is now gated on a POSITIVE CONTROL in the same sandbox (GitLab,
+  which both postures allow) and reported as SKIP when the control fails. Do
+  not add a deny-check without one.
 - **A fix confined to a HOOK does not deploy.** Argo does not count hook
   resources as managed, so changing only the provision Job's script leaves the
   Application trivially `Synced` at the new revision: no sync operation runs,

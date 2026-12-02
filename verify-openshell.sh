@@ -215,6 +215,25 @@ probe() {
   else echo "HTTP:${code}"; fi
 }
 
+# A REFUSAL ONLY MEANS SOMETHING IF SOMETHING ELSE GOT THROUGH.
+#
+# probe() reports DENIED_NET whenever curl exits 000, and a dead sandbox, a
+# failed exec and an unreachable gateway all produce exactly that. So every
+# deny-by-default assertion passes VACUOUSLY when the sandbox is simply gone.
+# Measured on cluster-dm7hf: with a control-plane node NotReady and every
+# sandbox pod at ContainerStatusUnknown, this script reported PASS for all
+# three DENIED_NET assertions -- the same forbidden-versus-absent confusion
+# AGENTS.md warns about, in the checker itself.
+#
+# So each sandbox must first prove it can reach a host its policy ALLOWS.
+# GitLab is allowed in both postures, which is why it is the control.
+live() {
+  case "$(probe "$1" "$2" GET https://gitlab.com/api/v4/projects)" in
+    HTTP:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 if [ "${SKIP_EGRESS:-0}" = "1" ]; then
   skip "egress probes" "SKIP_EGRESS=1"
 elif [ -z "${TENANTS// /}" ]; then
@@ -232,17 +251,27 @@ else
   [ "$R" = "DENIED_L7" ] && ok "open: POST /gists -> policy_denied at l7 (host allowed, write refused)" \
                          || bad "open: POST /gists -> policy_denied at l7" "got $R"
 
-  R=$(probe "$WS" "$SECURED" GET https://api.github.com/zen)
-  [ "$R" = "DENIED_NET" ] && ok "secured: GET api.github.com -> connect() refused (host in NO rule)" \
-                          || bad "secured: GET api.github.com -> connect() refused" "got $R"
+  if live "$WS" "$SECURED"; then
+    R=$(probe "$WS" "$SECURED" GET https://api.github.com/zen)
+    [ "$R" = "DENIED_NET" ] && ok "secured: GET api.github.com -> connect() refused (host in NO rule)" \
+                            || bad "secured: GET api.github.com -> connect() refused" "got $R"
+  else
+    skip "secured: GET api.github.com -> connect() refused" \
+         "no ALLOWED host is reachable from $SECURED, so a refusal here proves nothing"
+  fi
 
   for S in "$OPEN" "$SECURED"; do
     R=$(probe "$WS" "$S" GET https://gitlab.com/api/v4/projects)
     case "$R" in HTTP:*) ok "$S: GitLab reachable ($R)" ;; *) bad "$S: GitLab reachable" "got $R" ;; esac
-    # Deny-by-default: a host named in no rule.
-    R=$(probe "$WS" "$S" GET https://pastebin.com)
-    [ "$R" = "DENIED_NET" ] && ok "$S: pastebin.com refused (in no rule)" \
-                            || bad "$S: pastebin.com refused" "got $R"
+    # Deny-by-default: a host named in no rule. Only credited when the line
+    # above proved this sandbox can reach an allowed host at all.
+    RP=$(probe "$WS" "$S" GET https://pastebin.com)
+    case "$R" in
+      HTTP:*) [ "$RP" = "DENIED_NET" ] && ok "$S: pastebin.com refused (in no rule)" \
+                                       || bad "$S: pastebin.com refused" "got $RP" ;;
+      *)      skip "$S: pastebin.com refused" \
+                   "GitLab control failed ($R), so DENIED_NET here is not evidence of a policy" ;;
+    esac
   done
 fi
 
