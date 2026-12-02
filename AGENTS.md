@@ -165,6 +165,22 @@ OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
   branch with the Application's own `valuesObject`, then compare field-by-field
   against the live object -- every field the chart sets must equal the live
   value, with the server's defaults ignored.
+- **The `tenants` AppProject whitelists one repo**, so a tenant Application
+  pointed at a FORK sits at `Unknown/Unknown` with no operation at all and the
+  only clue is a status condition: `InvalidSpecError: application repo ... is
+  not permitted in project 'tenants'`. The platform Applications live in
+  `default` (`sourceRepos: *`) and sync from a fork happily, so three apps go
+  green and the fourth silently does nothing. Check
+  `oc get appproject tenants -n openshift-gitops -o jsonpath='{.spec.sourceRepos}'`
+  before concluding the chart is at fault.
+- **A create-if-absent secret hook must be proved across a RE-sync, not a first
+  sync.** `hook: Sync` with `hook-delete-policy: BeforeHookCreation` re-runs the
+  Job on every sync, so the question is what it does when the secret already
+  exists. Measured here: `openshell-jwt-keys` and `openshell-console-cookie`
+  kept the same creationTimestamp, resourceVersion and data hash across a full
+  Argo sync, and the gateway and all four sandbox pods stayed up with 0
+  restarts. The Role grants only `get` and `create` -- no `update` or `patch` --
+  so rotation is impossible by RBAC rather than by the script being careful.
 
 ## Target platform
 
