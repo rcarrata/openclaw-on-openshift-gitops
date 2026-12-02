@@ -6,5 +6,5 @@ description: >-
   respect except their egress policy. Announced at the end of the tenant's own
   creation, the way broker-refresh announces its audience Route.
 type: application
-version: 0.1.0
+version: 0.1.1
 appVersion: "0.1.9"

@@ -21,6 +21,16 @@ metadata:
     demo.redhat.com/application: "openclaw-on-openshift"
   annotations:
     argocd.argoproj.io/sync-wave: "0"
+    # THE CHART VERSION BELONGS ON A MANAGED RESOURCE, not only in the hook's
+    # Job name. Argo does not count hook resources as managed (the same reason
+    # components/broker-refresh carries an anchor ConfigMap), so a change
+    # confined to the provision script leaves this Application trivially
+    # Synced: no sync operation runs, the PostSync hook never fires, and the
+    # fix sits in git looking deployed. Measured on cluster-dm7hf -- a hook
+    # fix synced at the right revision and the sandboxes kept the old
+    # behaviour. With the version here, bumping Chart.yaml makes these
+    # ConfigMaps differ, which makes Argo sync, which runs the hook.
+    openshell.redhat.com/chart-version: {{ .Chart.Version | quote }}
 data:
   # JSON5, which is what OpenClaw reads -- so real // comments are legal here.
   # This lands at /sandbox/.openclaw/openclaw.json, the sandbox equivalent of
