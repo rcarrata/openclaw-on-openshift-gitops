@@ -177,6 +177,16 @@ for T in $TENANTS; do
         *"Config valid"*) ok "$S openclaw accepts its config" ;;
         *) bad "$S openclaw accepts its config" "$(printf '%s' "$CV" | grep -iE 'unrecognized|require|not found|needs correction' | head -2 | tr '\n' ' ')" ;;
       esac
+      # /sandbox is mode 2775 from fsGroup, and setgid on a directory is
+      # inherited, so openclaw's own secret dir lands at 2700 and it refuses to
+      # keep session history. The TUI reports that as "session history not
+      # ready", which looks like a gateway fault and is not one.
+      SG=$(oshw "$WS" "openshell sandbox exec --name $S --no-login-shell -- sh -c 'find /sandbox/.openclaw -type d -perm -2000 | wc -l'" | tr -d ' \r')
+      case "${SG:-x}" in
+        0) ok "$S no setgid under /sandbox/.openclaw" ;;
+        x) bad "$S no setgid under /sandbox/.openclaw" "could not read directory modes" ;;
+        *) bad "$S no setgid under /sandbox/.openclaw" "$SG dir(s) still setgid" ;;
+      esac
       # Length only. Never print a live credential.
       KL=$(oshw "$WS" "openshell sandbox exec --name $S -- sh -c 'printf %s \"\${MAAS_API_KEY:-}\" | wc -c'" | tr -d ' \r')
       [ "${KL:-0}" -gt 0 ] 2>/dev/null \

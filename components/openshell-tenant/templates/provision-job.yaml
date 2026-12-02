@@ -337,6 +337,34 @@ spec:
                 put_file /agentcfg/HEARTBEAT.md     /sandbox/.openclaw/workspace/HEARTBEAT.md || cfg_ok=0
                 [ "$cfg_ok" = "1" ] && note "config written" || note "config INCOMPLETE (see errors above)"
 
+                # STRIP THE INHERITED SETGID BIT, or the agent cannot keep
+                # session history.
+                #
+                # OpenShift's fsGroup handling leaves /sandbox at mode 2775
+                # (root:<fsGroup>), and setgid on a directory is INHERITED by
+                # every directory created under it. So when openclaw creates
+                # its own private secret directory with mode 700, the kernel
+                # adds the inherited bit and it lands as 2700 -- and openclaw
+                # refuses it:
+                #   history failed: Private secret directory
+                #   "/sandbox/.openclaw/agents/default/agent" has insecure
+                #   permissions 2700.
+                # The TUI then starts but repeats "session history not ready"
+                # forever, which reads like a gateway problem and is not one.
+                #
+                # Clearing setgid on the tree openclaw owns is enough: /sandbox
+                # itself is root-owned and cannot be chmod'ed from here, but a
+                # directory only inherits from its immediate parent, so once
+                # .openclaw is clean everything openclaw creates under it is
+                # created clean. The second find repairs any secret directory
+                # already created with the bit, since mkdir has already run by
+                # the time a sandbox is reused.
+                openshell sandbox exec --name "$S" --no-login-shell -- sh -c '
+                  find /sandbox/.openclaw -type d -exec chmod g-s {} + 2>/dev/null
+                  find /sandbox/.openclaw -type d -name agent -exec chmod 700 {} + 2>/dev/null
+                  exit 0' >/dev/null 2>&1 \
+                  || fail "${S}: could not clear setgid under /sandbox/.openclaw"
+
                 # Wire the login environment into both rc files: a login shell
                 # reads .profile, an interactive non-login shell reads .bashrc.
                 openshell sandbox exec --name "$S" --no-login-shell -- sh -c '
@@ -390,6 +418,18 @@ spec:
                 *"Config valid"*) note "${S}: config validates" ;;
                 *) fail "${S}: openclaw REJECTS its config:"
                    printf '%s\n' "$CV" | sed 's/^/      /' >&2 ;;
+              esac
+              # No setgid anywhere under .openclaw. A single directory carrying
+              # the inherited bit is enough to break session history, and the
+              # TUI reports it as "session history not ready" rather than as a
+              # permission problem.
+              SG=$(openshell sandbox exec --name "$S" --no-login-shell -- \
+                     sh -c 'find /sandbox/.openclaw -type d -perm -2000 2>/dev/null | wc -l' \
+                     2>/dev/null | tr -d ' \r')
+              case "${SG:-x}" in
+                0) note "${S}: no setgid under /sandbox/.openclaw" ;;
+                x) fail "${S}: could not check directory modes under /sandbox/.openclaw" ;;
+                *) fail "${S}: ${SG} directory(ies) under /sandbox/.openclaw still carry setgid; openclaw will refuse its secret dir" ;;
               esac
               # The key must be in the sandbox environment, but must NOT be
               # echoed. Length only.
