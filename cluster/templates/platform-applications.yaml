@@ -936,7 +936,16 @@ spec:
         console:
           image: {{ .Values.components.openshellConsole.image }}
         route:
-          host: "openshell-console.{{ .Values.deployer.domain }}"
+          # GUARDED, the same way openclaw.maasGatewayHost guards it.
+          # deployer.domain is empty in values.yaml until RHDP fills it in from
+          # openshift_cluster_ingress_domain, and the console chart treats any
+          # NON-EMPTY host as authoritative. Interpolating an empty domain
+          # yields "openshell-console." -- not a valid hostname, but not empty
+          # either, so the chart's `with` emits it and the Route never serves.
+          # Empty hands the host to the router, which route.yaml documents as
+          # the safe default here (oauth-proxy learns its callback from the
+          # ServiceAccount annotation, not from a URL).
+          host: {{ with .Values.deployer.domain }}{{ printf "openshell-console.%s" . | quote }}{{ else }}""{{ end }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Values.components.openshell.namespace | default "openshell" }}

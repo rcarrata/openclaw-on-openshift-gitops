@@ -202,6 +202,24 @@ passes `oauth-proxy` is a platform admin there, so the per-workspace separation
 the page shows is data, not enforcement. Fine for a demo of cluster admins; not
 fine for a shared environment.
 
+Because the dashboard itself does no authorization, **the SAR is the entire
+access control**, so it is verified rather than assumed. `--openshift-sar`
+demands `get services` in `openshell`, and measured on cluster-dm7hf:
+
+    admin                                      yes
+    a generic system:authenticated user        no
+    user-7g4zg / user-bhtwz / user-kpshd       no
+
+So the demo's own tenant users cannot open the Console or reach another
+tenant's sandboxes through it. Re-check this with
+`oc auth can-i get services -n openshell --as=<user>` on any cluster where the
+tenant users are granted more than the default, because that gate is the only
+thing standing between an authenticated account and every workspace.
+
+There is deliberately no `--skip-auth-regex`: see the note in
+`components/openshell-console/templates/deployment.yaml` for what it exempted
+(the SPA shell) and what it did not (any endpoint that exists).
+
 ### A13 — A chart rendered from git must pin its image tag explicitly
 The gateway Application sets `global.image.tag` from
 `components.openshell.gatewayRevision`.

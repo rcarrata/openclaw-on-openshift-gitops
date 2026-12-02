@@ -16,7 +16,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: openshell-openclaw-config
-  namespace: {{ .Values.tenant.namespace }}
+  namespace: {{ include "openshellTenant.ns" . }}
   labels:
     demo.redhat.com/application: "openclaw-on-openshift"
   annotations:
@@ -113,7 +113,7 @@ data:
         servers: {
     {{- range .Values.mcp.servers }}
           {{ .name | quote }}: {
-            url: "http://{{ .service }}.{{ $.Values.tenant.namespace }}.svc.cluster.local:{{ .port }}/mcp",
+            url: "http://{{ .service }}.{{ include "openshellTenant.ns" $ }}.svc.cluster.local:{{ .port }}/mcp",
             transport: "streamable-http",
           },
     {{- end }}

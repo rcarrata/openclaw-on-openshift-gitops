@@ -48,8 +48,8 @@ sandbox keeps the config it was created with.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: openshell-tenant-{{ printf "%v|%v|%v|%v|%v|%v|%v" .Chart.Version .Values.tenant.namespace $ws .Values.openshell.sandboxImage .Values.openshell.cliVersion $policyText $cfgText | sha256sum | trunc 8 }}
-  namespace: {{ .Values.tenant.namespace }}
+  name: openshell-tenant-{{ printf "%v|%v|%v|%v|%v|%v|%v" .Chart.Version (include "openshellTenant.ns" .) $ws .Values.openshell.sandboxImage .Values.openshell.cliVersion $policyText $cfgText | sha256sum | trunc 8 }}
+  namespace: {{ include "openshellTenant.ns" . }}
   labels:
     demo.redhat.com/application: "openclaw-on-openshift"
   annotations:
@@ -153,7 +153,7 @@ spec:
             - name: OPENSHELL_WORKSPACE
               value: {{ $ws | quote }}
             - name: TENANT_NS
-              value: {{ .Values.tenant.namespace | quote }}
+              value: {{ include "openshellTenant.ns" . | quote }}
             - name: SANDBOX_IMAGE
               value: {{ .Values.openshell.sandboxImage | quote }}
             - name: WAIT_POLLS
@@ -203,7 +203,7 @@ spec:
 
               # ---- 1. the workspace --------------------------------------
               echo "workspace ${OPENSHELL_WORKSPACE}  (tenant ${TENANT_NS})"
-              {{- if ne $ws .Values.tenant.namespace }}
+              {{- if ne $ws (include "openshellTenant.ns" .) }}
               note "NAME DERIVED: the namespace is longer than the gateway's"
               note "19-character workspace limit, so it was hashed. See _helpers.tpl."
               {{- end }}
@@ -311,14 +311,24 @@ spec:
                 # inside the gateway's 1 MiB message limit, and base64's
                 # alphabet is shell-safe inside single quotes.
                 put_file() {
-                  local src="$1" dst="$2" b64
+                  local src="$1" dst="$2" b64 want got
                   b64=$(base64 "$src" | tr -d '\n') || { fail "${S}: cannot read ${src}"; return 1; }
+                  want=$(wc -c < "$src" | tr -d ' ')
                   openshell sandbox exec --name "$S" --no-login-shell -- sh -c \
                     "mkdir -p \"$(dirname "$dst")\" && printf %s '${b64}' | base64 -d > \"${dst}\"" \
                     >/dev/null 2>&1 || { fail "${S}: could not write ${dst}"; return 1; }
-                  # Verify the bytes arrived rather than trusting the exit code.
-                  openshell sandbox exec --name "$S" --no-login-shell -- \
-                    test -s "$dst" >/dev/null 2>&1 || { fail "${S}: ${dst} is empty after write"; return 1; }
+                  # EXACT LENGTH, not `test -s`. The redirect truncates first,
+                  # so a stream that dies midway leaves a SHORT but non-empty
+                  # file: `test -s` passes, the hook reports "config written",
+                  # and the agent then fails on half a JSON object at demo
+                  # time. Comparing the byte count makes a partial write as
+                  # loud as no write at all. wc is in every image here; a
+                  # checksum tool is not guaranteed to be.
+                  got=$(openshell sandbox exec --name "$S" --no-login-shell -- \
+                    sh -c "wc -c < \"${dst}\"" 2>/dev/null | tr -d ' \r\n')
+                  if [ "${got:-}" != "$want" ]; then
+                    fail "${S}: ${dst} is ${got:-0} bytes, expected ${want}"; return 1
+                  fi
                 }
                 cfg_ok=1
                 put_file /agentcfg/openclaw.json    /sandbox/.openclaw/openclaw.json || cfg_ok=0

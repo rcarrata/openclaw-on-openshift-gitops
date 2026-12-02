@@ -137,7 +137,7 @@ mcp_servers:
   name: "FantaCo MCP servers"
   endpoints:
 {{- range .Values.mcp.servers }}
-    - host: "{{ .service }}.{{ $.Values.tenant.namespace }}.svc.cluster.local"
+    - host: "{{ .service }}.{{ include "openshellTenant.ns" $ }}.svc.cluster.local"
       port: {{ .port }}
       protocol: rest
       enforcement: enforce

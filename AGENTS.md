@@ -137,6 +137,34 @@ OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
   A `get` of the named object already distinguishes them (Forbidden vs
   NotFound), and withholding `list` is what makes a create-if-absent hook unable
   to rotate a live secret by construction.
+- **An optional value interpolated into a string is a bug waiting for an empty
+  default.** `host: "openshell-console.{{ .Values.deployer.domain }}"` renders
+  `openshell-console.` when the domain is unset -- not a valid hostname, but
+  not empty either, so a `{{ with }}` downstream treats it as authoritative and
+  the Route never serves. `openclaw.maasGatewayHost` guards exactly this with
+  `else if .Values.deployer.domain`; follow it. Note `cluster.appsDomain` is the
+  TENANT chart's key, not the cluster chart's -- the cluster chart uses
+  `deployer.domain`.
+- **A chart that renders with a required value missing is worse than one that
+  fails.** `components/openshell-tenant` without `tenant.namespace` exited 0 and
+  produced `mcp-customer-service..svc.cluster.local` in both the policy
+  allowlist and the agent config, an empty `metadata.namespace`, and an empty
+  workspace name. Everything applies, the Application goes green, and the agent
+  has no MCP it can reach. Use `required`, and test the component rendered on
+  its own -- the parent chart always forwards the value, so the parent never
+  shows you this.
+- **`oauth-proxy --skip-auth-regex` is unanchored.** `^/healthz` exempts every
+  path *starting* with `/healthz`. On this console that exempted nothing real:
+  it has no health endpoint and serves the SPA shell for any unmatched path, so
+  `/healthz` and `/healthzzz` returned the same 743 bytes. The probes are
+  `exec`, so no exemption is needed at all. Traversal was tested and does not
+  bypass (`/healthz/../v1/workspaces` -> 302 to OAuth).
+- **Verify a GitOps change through the GitOps path.** Rendering locally and
+  `oc apply`-ing it passes values on the command line that the Application does
+  not forward, which hides exactly the bugs above. Render from the *pushed*
+  branch with the Application's own `valuesObject`, then compare field-by-field
+  against the live object -- every field the chart sets must equal the live
+  value, with the server's defaults ignored.
 
 ## Target platform
 

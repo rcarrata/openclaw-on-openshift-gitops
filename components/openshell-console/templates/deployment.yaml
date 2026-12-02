@@ -95,7 +95,17 @@ spec:
             # One provider, so the interstitial "Log in with OpenShift" page is
             # a click for nothing.
             - --skip-provider-button=true
-            - --skip-auth-regex=^/healthz
+            # NO --skip-auth-regex. There was one here for ^/healthz, and it
+            # exempted nothing that exists: measured against the live Route on
+            # cluster-dm7hf, /healthz and /healthzzz both return the SAME 743
+            # bytes of SPA index.html, because this console has no health
+            # endpoint and serves the app shell for any unmatched path. The
+            # regex was also unanchored, so every path starting with /healthz
+            # skipped auth. Both probes above are `exec` straight into the
+            # console container, so nothing reaches the app through the proxy
+            # unauthenticated, and nothing needs an exemption. Path traversal
+            # was tested too (/healthz/../v1/workspaces -> 302 to OAuth), so
+            # this was not exploitable -- it was just surface with no use.
           ports:
             - name: public
               containerPort: {{ .Values.authProxy.port }}

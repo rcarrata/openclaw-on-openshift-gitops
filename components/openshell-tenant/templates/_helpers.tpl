@@ -1,4 +1,23 @@
 {{/*
+THE TENANT NAMESPACE, DEMANDED RATHER THAN ASSUMED.
+
+Rendering without it did not fail. It rendered exit 0 and produced
+`mcp-customer-service..svc.cluster.local` -- a double dot, invalid DNS -- in
+BOTH the policy allowlist and the agent config, an empty metadata.namespace,
+and an empty workspace name. Every object applies, the Application goes green,
+and the agent has no MCP server it can reach. That is the exact shape of
+failure this repo keeps re-diagnosing (AGENTS.md: "a green Argo Application is
+not evidence that anything happened"), so the value is demanded once, here,
+and every template in this chart reads the namespace through this helper.
+
+The tenant chart always forwards it, so this guard is for the component
+rendered on its own -- which is how anyone debugging it will render it.
+*/}}
+{{- define "openshellTenant.ns" -}}
+{{- required "set tenant.namespace (the tenant's namespace, e.g. user-abc12-claws)" .Values.tenant.namespace -}}
+{{- end -}}
+
+{{/*
 THE WORKSPACE NAME IS CAPPED AT 19 CHARACTERS BY THE GATEWAY, and that cap is
 lower than anything else in this repo -- a Kubernetes namespace allows 63.
 
@@ -27,7 +46,7 @@ exact class of silent failure this repo keeps paying for. The hook prints the
 mapping, and the anchor ConfigMap records it so a human can map back.
 */}}
 {{- define "openshellTenant.workspace" -}}
-{{- $ns := .Values.tenant.namespace -}}
+{{- $ns := include "openshellTenant.ns" . -}}
 {{- if .Values.tenant.workspaceName -}}
 {{- .Values.tenant.workspaceName -}}
 {{- else if le (len $ns) 19 -}}
