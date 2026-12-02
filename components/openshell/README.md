@@ -57,6 +57,7 @@ sandbox is never restarted: policy is hot-loaded.
 | `templates/namespace.yaml` | ns `openshell`, `Prune=false` |
 | `templates/operator.yaml` | the `agent-sandbox-operator` Subscription, plus a hook that **waits for the CRD** — a hook can block, a sync wave cannot (ADR A4) |
 | `templates/jwt-secret-job.yaml` | create-if-absent hook minting the gateway's Ed25519 JWT keypair, by running upstream's own `openshell-gateway generate-certs` |
+| `templates/credential-kek-job.yaml` | create-if-absent hook minting the gateway's credential-storage key-encryption key, because the chart's own copy regenerates it on every Argo sync (ADR A16) |
 | `templates/scc.yaml` | `system:openshift:scc:privileged` for the sandbox SA — the supervisor sets up netns and Landlock rules, which `restricted-v2` forbids |
 | `templates/netpol.yaml` | what stands in for gateway auth (ADR A11) |
 | `templates/tools.yaml` | one pod carrying the pinned CLI, so a human can drive the gateway with `oc exec`. This demo has no workbench |
@@ -72,7 +73,7 @@ sandboxes. `components/openshell-console` is the dashboard.
 
 ## Design decisions
 
-All of these are recorded in `ADR.md` (A10–A15) with their evidence. In short:
+All of these are recorded in `ADR.md` (A10–A16) with their evidence. In short:
 
 - **One gateway, a workspace per tenant.** The Console is one-dashboard-to-one-
   gateway by design, so "a gateway per user on one dashboard" is not
@@ -83,6 +84,16 @@ All of these are recorded in `ADR.md` (A10–A15) with their evidence. In short:
 - **The Console runs `AUTH_DISABLED` behind `oauth-proxy`,** because its own
   chart hard-requires OIDC. Everyone past the proxy is a platform admin inside
   the dashboard.
+- **Two secrets here are un-rotatable, and the RBAC is what enforces that.**
+  The JWT signing key and the credential-storage key-encryption key are both
+  minted by a hook whose Role grants `get` and `create` and not `update`.
+  Rotating either is unrecoverable: a new signing key invalidates every running
+  sandbox's token, and a new encryption key orphans the credential store on the
+  gateway PVC for good. The gateway chart generates the encryption key itself
+  and tries to keep it stable with `lookup`, which is always empty under Argo's
+  client-side render, so its version of this Secret changes on every sync and
+  breaks every sandbox the next time the pod rolls, with nothing red anywhere.
+  See ADR A16.
 - **The MaaS key reaches the sandbox as environment, via `--env-from`,** so it
   never appears in the CLI's argv or in any file. The CLI still warns that the
   agent can read it; `openshell provider create` is what removes it from the

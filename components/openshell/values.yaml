@@ -58,6 +58,28 @@ jwt:
   # release as the chart.
   image: "ghcr.io/nvidia/openshell/gateway:0.1.9"
 
+# The gateway's credential-storage key-encryption key.
+#
+# The upstream chart generates this Secret itself, with `randBytes 32` plus a
+# `lookup` to reuse an existing value -- and `lookup` is empty under Argo's
+# client-side render, so the key is REGENERATED on every sync and the gateway
+# loses the credential store it already wrote. We mint it once with a
+# create-if-absent hook and point the chart at it through
+# server.credentialStorage.existingSecret, which is the chart's own documented
+# GitOps path. See components/openshell/templates/credential-kek-job.yaml.
+#
+# THE SECRET NAME IS FORWARDED. cluster/templates/platform-applications.yaml
+# passes it to the GATEWAY chart as server.credentialStorage.existingSecret;
+# the two must agree or the StatefulSet mounts a Secret nothing created and the
+# pod sits in ContainerCreating. Grep for both before renaming.
+credentialStorage:
+  enabled: true
+  secretName: "openshell-credential-kek"
+  # Fixed by the gateway chart (_helpers.tpl: credentialStorageKeyEncryptionKeySecretKey
+  # returns this literal). Not ours to choose.
+  secretKey: "key-encryption-key"
+  image: "image-registry.openshift-image-registry.svc:5000/openshift/cli:latest"
+
 networkPolicy:
   # Ingress fence around the gateway. The gateway accepts unauthenticated calls
   # (see the Application's values in cluster/templates/platform-applications.yaml

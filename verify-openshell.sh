@@ -92,6 +92,28 @@ else
   bad "JWT signing Secret has keys" "the gateway cannot mint sandbox tokens; upstream certgen is gated off"
 fi
 
+# THE CREDENTIAL KEK IS OURS, NOT THE CHART'S. If the gateway is reading the
+# chart-generated Secret, the key is being regenerated on every Argo sync and
+# every sandbox becomes unstartable the next time the pod rolls -- with nothing
+# red anywhere, which is why this is a check and not a comment. See ADR A16.
+KEK_SECRET="${KEK_SECRET:-openshell-credential-kek}"
+WIRED=$(oc get statefulset -n "$NS" openshell -o go-template='{{range .spec.template.spec.containers}}{{range .env}}{{if eq .name "OPENSHELL_GATEWAY_CREDENTIAL_KEY_ENCRYPTION_KEY"}}{{.valueFrom.secretKeyRef.name}}{{end}}{{end}}{{end}}' 2>/dev/null)
+case "$WIRED" in
+  "$KEK_SECRET")
+    ok "credential KEK comes from the create-if-absent Secret ${KEK_SECRET}" ;;
+  "")
+    bad "credential KEK is wired" "no OPENSHELL_GATEWAY_CREDENTIAL_KEY_ENCRYPTION_KEY env on the StatefulSet" ;;
+  *)
+    bad "credential KEK comes from ${KEK_SECRET}" "reading ${WIRED}, which the chart regenerates on every sync (ADR A16)" ;;
+esac
+
+# And it must actually exist, with the key name the gateway reads.
+if oc get secret -n "$NS" "$KEK_SECRET" -o go-template='{{index .data "key-encryption-key"}}' >/dev/null 2>&1; then
+  ok "${KEK_SECRET} holds key-encryption-key"
+else
+  bad "${KEK_SECRET} holds key-encryption-key" "the gateway pod will not start"
+fi
+
 # Functional, not cosmetic: this is the check that catches a CLI/gateway
 # version gap, which reports itself as "missing authorization header".
 if osh 'openshell workspace list' >/dev/null 2>&1; then

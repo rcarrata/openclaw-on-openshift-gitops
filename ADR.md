@@ -261,3 +261,38 @@ they differ, every symptom points away from the cause — the sandbox reaches
 Ready, the policy looks right, the config looks right, and every turn dies
 inside the supervisor at `connect()` with no mention of a model. Render time is
 the only place this can still be made loud.
+
+### A16 — The gateway's credential key-encryption key is ours, minted once, never rotated
+`server.credentialStorage.existingSecret` points the gateway chart at
+`openshell-credential-kek`, minted by a create-if-absent hook in
+`components/openshell` whose Role grants `get` and `create` and not `update`.
+
+**Why:** the chart generates this Secret itself and keeps it stable across
+upgrades with `lookup "v1" "Secret" ...`. Argo renders Helm client-side, where
+`lookup` always returns empty, so the reuse branch never executes and
+`randBytes 32` writes a new key on every sync. Three local `helm template` runs
+of the upstream chart produced three different keys and three different
+`sha256` key IDs, which is the whole bug in one command.
+
+Nothing about the failure points at the key. The Secret applies, the
+Application reports Synced and Healthy, and the gateway pod rolls and goes
+Ready. What breaks is the credential store on the gateway's PVC
+(`sqlite:/var/openshell/openshell.db`): each envelope records
+`key_encryption_key_id = sha256(key)` and `decrypt_envelope` compares that ID
+before attempting anything, so a changed key makes every stored credential
+permanently unreadable. The error surfaces in a different component, later —
+`sandbox start` failing with *"default credential storage object was encrypted
+with a different key-encryption key"*, in the CLI and in the Console. Measured
+on cluster-dm7hf 2026-12-03: four sandboxes that had been Ready for five hours
+were unstartable after the gateway pod rolled at 22:36.
+
+The chart's own `_helpers.tpl` calls `existingSecret` the path "for GitOps /
+helm-template workflows", so this is upstream's intended answer rather than a
+workaround.
+
+**The cost, stated plainly:** there is no re-key path. The comparison is an
+equality check on the key ID, not a decrypt with a fallback, so a lost or
+changed key is unrecoverable and recovery means discarding the stored
+credentials and recreating every sandbox that owned one. This Secret is
+therefore as un-rotatable as the JWT signing key in A11, and is protected the
+same way — by RBAC that cannot update it, not by a script that chooses not to.

@@ -511,6 +511,26 @@ components:
     # drive the gateway with `oc exec`. This demo has no workbench, which is
     # where the reference script ran the CLI.
     toolsPod: true
+    # The gateway's credential-storage key-encryption key, minted ONCE by a
+    # create-if-absent hook instead of by the upstream chart.
+    #
+    # The chart's own template regenerates it on every Argo sync -- it keeps a
+    # value stable with `lookup`, which returns nothing when Helm renders
+    # client-side, so `randBytes 32` wins every time. Nothing fails at sync:
+    # the gateway rolls and reports Healthy, and then every `sandbox start`
+    # returns "default credential storage object was encrypted with a different
+    # key-encryption key" because the store on the PVC was written under the
+    # previous key. Measured on cluster-dm7hf 2026-12-03.
+    #
+    # FORWARDED TO TWO PLACES from here: credentialStorage.secretName on
+    # components/openshell (which mints it) and
+    # server.credentialStorage.existingSecret on the gateway chart (which
+    # mounts it). Do not rename it in one of them -- see ADR A9.
+    #
+    # TREAT AS UN-ROTATABLE. Changing this value orphans the credential store;
+    # recovery means deleting the store from the gateway PVC and recreating
+    # every sandbox.
+    credentialKekSecret: "openshell-credential-kek"
 
   # The central dashboard: every tenant's workspace, every sandbox, and the
   # policy each one is running, on one page.

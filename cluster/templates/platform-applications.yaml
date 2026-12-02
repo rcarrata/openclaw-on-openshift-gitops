@@ -772,6 +772,11 @@ spec:
         # and wired in neither.
         toolsPod:
           enabled: {{ .Values.components.openshell.toolsPod }}
+        # The MINTING side of the credential-storage key. The CONSUMING side is
+        # server.credentialStorage.existingSecret in the gateway Application
+        # below, and both read this one knob so they cannot drift.
+        credentialStorage:
+          secretName: {{ .Values.components.openshell.credentialKekSecret | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Values.components.openshell.namespace | default "openshell" }}
@@ -892,6 +897,24 @@ spec:
             # both off above -- so without that hook NOTHING creates this
             # Secret and the gateway pod never starts.
             signingSecretName: openshell-jwt-keys
+          credentialStorage:
+            # THE CHART CANNOT KEEP THIS KEY STABLE UNDER ARGO, AND SILENTLY
+            # DOES NOT. Its own template mints `randBytes 32` and reuses an
+            # existing value only via `lookup`, which is empty when Helm runs
+            # client-side -- so every sync writes a NEW key-encryption key, the
+            # gateway rolls Healthy, and the credential store it already wrote
+            # becomes undecryptable. The symptom arrives later and elsewhere:
+            # every `sandbox start` failing with "default credential storage
+            # object was encrypted with a different key-encryption key", in the
+            # CLI and in the Console, behind a green Application. Measured on
+            # cluster-dm7hf 2026-12-03 -- four sandboxes Ready for 5 hours,
+            # unstartable after a no-op sync.
+            #
+            # Setting existingSecret suppresses that template and points the
+            # StatefulSet at the Secret the create-if-absent hook in
+            # components/openshell mints once. _helpers.tpl:318 calls this the
+            # path "for GitOps / helm-template workflows" -- upstream knows.
+            existingSecret: {{ .Values.components.openshell.credentialKekSecret | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Values.components.openshell.namespace | default "openshell" }}

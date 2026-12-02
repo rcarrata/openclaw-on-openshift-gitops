@@ -240,6 +240,36 @@ OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
   restarts. The Role grants only `get` and `create` -- no `update` or `patch` --
   so rotation is impossible by RBAC rather than by the script being careful.
 
+- **A chart that uses `lookup` to keep a generated secret stable has no such
+  stability under Argo, and fails silently and LATE.** The gateway chart's
+  `credential-storage-key-encryption-key-secret.yaml` mints
+  `randBytes 32 | b64enc` and reuses the previous value only through
+  `lookup "v1" "Secret" ...`. Argo renders Helm client-side, where `lookup`
+  always returns empty, so the reuse branch is dead and every sync writes a NEW
+  key. Nothing is red: the Secret applies, the Application goes green, the
+  gateway pod rolls and reports Healthy. The store the gateway already wrote to
+  its PVC is then undecryptable, because the envelope carries
+  `key_encryption_key_id = sha256(key)` and the comparison is on that ID. The
+  symptom arrives hours later, in a different component, as every
+  `sandbox start` returning "default credential storage object was encrypted
+  with a different key-encryption key" -- in the CLI and in the Console alike.
+  Measured on cluster-dm7hf 2026-12-03: four sandboxes Ready for five hours,
+  all unstartable after the gateway pod rolled at 22:36 on a sync that changed
+  nothing anyone had asked for. Reproduce the cause without a cluster by
+  running `helm template` on the upstream chart three times and diffing the
+  Secret: three renders gave three different keys. The fix is the chart's own
+  `server.credentialStorage.existingSecret`, which its `_helpers.tpl` labels the
+  path "for GitOps / helm-template workflows", plus a create-if-absent hook that
+  mints the value once. **Grep any vendored chart for `lookup` before trusting
+  it to keep anything stable.**
+
+- **Losing a key-encryption key is not recoverable, so treat the Secret holding
+  one as un-rotatable.** There is no re-key path in the gateway: the envelope
+  comparison is an equality check on the key ID, not a decrypt attempt with a
+  fallback. Recovery means discarding the stored credentials and recreating
+  every sandbox that owned one. That is why both key hooks grant `create` and
+  not `update` -- the RBAC, not the script, is what makes a re-sync safe.
+
 ## Target platform
 
 RHDP orders are `platform=BareMetal` (CNV): **no cloud LoadBalancer, no DNS
