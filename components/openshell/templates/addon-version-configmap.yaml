@@ -29,6 +29,12 @@ metadata:
   namespace: {{ .Values.openshell.namespace }}
   labels:
     {{- include "openshell.labels" . | nindent 4 }}
+  annotations:
+    # Wave 0, beside the NetworkPolicy and the SCC binding: after the namespace
+    # (-1) and before the key hooks (1). It carries no hook annotation ON
+    # PURPOSE -- a hook resource is exactly what Argo does not diff, which is
+    # the problem this ConfigMap exists to solve.
+    argocd.argoproj.io/sync-wave: "0"
 data:
   chartVersion: {{ .Chart.Version | quote }}
   gatewayCliVersion: {{ .Values.openshell.cliVersion | quote }}
