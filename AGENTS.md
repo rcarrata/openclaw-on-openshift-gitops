@@ -173,6 +173,31 @@ OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
   green and the fourth silently does nothing. Check
   `oc get appproject tenants -n openshift-gitops -o jsonpath='{.spec.sourceRepos}'`
   before concluding the chart is at fault.
+- **A config the OPERATOR accepts is not automatically valid for the CLI.**
+  `components/seat/templates/claw.yaml` sets `agents.defaults.memorySearch`,
+  and the claw-operator is fine with it. The 2026.9.8 CLI rejects the entire
+  file on that one key -- `agents.defaults: Unrecognized key: "memorySearch"`
+  -- loads none of it, reports "No key settings detected", and refuses to
+  start. Copying a working Claw config into a CLI-driven sandbox needs
+  `openclaw config validate`, not an assumption. A two-agent roster also needs
+  `agents.ownership: "explicit"`, `agents.list` is legacy (use keyed
+  `agents.entries`), and `agents.defaults.systemAgent.agentId` is what gives
+  heartbeats and `models list` an owner.
+- **`openclaw --version` and `openclaw doctor` BOTH pass over a config the
+  agent cannot load.** `--version` never reads it, and `doctor` reports gateway
+  and channel health but not schema errors -- measured: with the broken config
+  in place, grepping doctor's output for `unrecognized|ownership|roster`
+  matched nothing. The only check that fails is `openclaw config validate`.
+  A hook that verifies the file is present, non-empty and parseable JSON5 is
+  verifying the wrong three things.
+- **openclaw resolves its config as `$HOME/.openclaw/openclaw.json`, and HOME
+  differs by entry path.** The Console's terminal starts with `HOME=/sandbox`;
+  a plain `oc exec` lands with `HOME=/`, where `openclaw config file` prints
+  `/.openclaw/openclaw.json` and every config check reports the file missing
+  rather than checking the one that is there. Two hours of this session went
+  into a "fix verified" that was validating a nonexistent file. Pass
+  `env HOME=/sandbox` in any check, and set `--env HOME=/sandbox` on the
+  sandbox so the two paths agree.
 - **A create-if-absent secret hook must be proved across a RE-sync, not a first
   sync.** `hook: Sync` with `hook-delete-policy: BeforeHookCreation` re-runs the
   Job on every sync, so the question is what it does when the secret already
