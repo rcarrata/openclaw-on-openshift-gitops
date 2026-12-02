@@ -198,6 +198,14 @@ OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
   `openshell.redhat.com/chart-version`: bump `Chart.yaml` when you touch the
   hook and the ConfigMaps go OutOfSync, which makes Argo sync, which runs the
   hook. Same reason `components/broker-refresh` carries an anchor ConfigMap.
+  **This bit twice.** The second time was `components/openshell`: the
+  credential-KEK hook landed with values that only the hook reads, the
+  Application went `Synced` at the new commit with `status.operationState`
+  still pointing at the PREVIOUS revision, and the Secret was never minted.
+  Read `op.revision`, not `sync.revision` -- they disagree in exactly this case,
+  and `sync.revision` is the one that looks reassuring. That chart now carries
+  `openshell-addon-version`, a managed ConfigMap holding the chart version and
+  the names of both un-rotatable Secrets.
 - **`/sandbox` is mode 2775, and setgid on a directory is INHERITED.** So a
   directory openclaw creates with mode 700 lands as 2700, and openclaw refuses
   its own secret directory: `history failed: Private secret directory ... has

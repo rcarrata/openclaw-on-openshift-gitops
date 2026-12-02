@@ -57,6 +57,7 @@ sandbox is never restarted: policy is hot-loaded.
 | `templates/namespace.yaml` | ns `openshell`, `Prune=false` |
 | `templates/operator.yaml` | the `agent-sandbox-operator` Subscription, plus a hook that **waits for the CRD** — a hook can block, a sync wave cannot (ADR A4) |
 | `templates/jwt-secret-job.yaml` | create-if-absent hook minting the gateway's Ed25519 JWT keypair, by running upstream's own `openshell-gateway generate-certs` |
+| `templates/addon-version-configmap.yaml` | the chart version and the names of both un-rotatable Secrets, as a **managed** resource -- what makes Argo sync when only a hook changed |
 | `templates/credential-kek-job.yaml` | create-if-absent hook minting the gateway's credential-storage key-encryption key, because the chart's own copy regenerates it on every Argo sync (ADR A16) |
 | `templates/scc.yaml` | `system:openshift:scc:privileged` for the sandbox SA — the supervisor sets up netns and Landlock rules, which `restricted-v2` forbids |
 | `templates/netpol.yaml` | what stands in for gateway auth (ADR A11) |
