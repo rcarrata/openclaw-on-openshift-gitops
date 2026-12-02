@@ -158,3 +158,88 @@ empty forwarded value arrives as `storage: {}` and Helm falls back to the
 component default.
 
 Grep for every copy before assuming a default is live.
+
+### A10 — One central gateway with a workspace per tenant, not a gateway per user
+`components/openshell` installs one gateway in `openshell`; every tenant gets a
+workspace on it, and every tenant's sandbox pods land in `openshell`.
+
+**Why:** the Console is one-dashboard-to-one-gateway by design. Its ADR 0001
+says so, `backend/cmd/server/main.go` takes a single `-gateway-url`, and there
+is no gateway picker in the UI. "Every user's gateway on one dashboard" is not
+expressible. The workspace is OpenShell's own tenancy primitive and four list
+RPCs accept an all-workspaces scope for platform admins, which is what makes
+one central page possible at all.
+
+The cost is real and is accepted: `server.sandboxNamespace` is one
+gateway-level value, so a tenant's `ResourceQuota` and its NetworkPolicies do
+not apply to its own sandboxes. What separates tenants is workspace membership
+plus the policy the supervisor enforces inside each sandbox.
+
+### A11 — The gateway is unauthenticated, and a NetworkPolicy stands in for auth
+`server.auth.allowUnauthenticatedUsers: true`, no Route, and a NetworkPolicy
+admitting only this namespace and namespaces labelled
+`demo.redhat.com/application: openclaw-on-openshift`.
+
+**Why:** `openshell gateway login` is a browser device flow. No Argo hook can
+complete it, so an OIDC-enforcing gateway cannot be provisioned by GitOps —
+the tenant hook would have nothing to authenticate with. The reference demo
+made the same choice for the same reason. The absence of a Route is therefore
+a load-bearing part of the design, not an omission, and `verify-openshell.sh`
+asserts it.
+
+### A12 — The Console runs `AUTH_DISABLED` behind `oauth-proxy`, not its own chart
+`components/openshell-console` is hand-rolled: the published image with
+`AUTH_DISABLED=true` bound to `127.0.0.1`, behind an OpenShift `oauth-proxy`
+sidecar, with only the proxy's port on the Service.
+
+**Why:** the upstream chart cannot render without OIDC — its deployment
+template hardcodes `AUTH_DISABLED "false"` and its `_helpers.tpl` fails without
+an issuer and a `console-oidc` Secret. Using it would mean standing up a second
+IdP for a demo whose viewers already have OpenShift accounts.
+
+What this trades away is per-user identity *inside* the dashboard: everyone who
+passes `oauth-proxy` is a platform admin there, so the per-workspace separation
+the page shows is data, not enforcement. Fine for a demo of cluster admins; not
+fine for a shared environment.
+
+### A13 — A chart rendered from git must pin its image tag explicitly
+The gateway Application sets `global.image.tag` from
+`components.openshell.gatewayRevision`.
+
+**Why:** the chart in the git tree carries `appVersion: "0.0.0"` — upstream
+stamps the real value when it packages a release. Every OpenShell image tag
+defaults to the appVersion, so rendering from git gives
+`ghcr.io/nvidia/openshell/gateway:0.0.0` and
+`reading manifest 0.0.0 ...: manifest unknown`. Measured on cluster-dm7hf
+2026-12-02.
+
+`global.image.tag` covers gateway, `sandboxRuntime` and `supervisor` together,
+and the last two matter more than the first: they are pulled when a *sandbox*
+is created, so leaving them at `0.0.0` yields a healthy gateway whose every
+sandbox fails to start. Deriving the tag from the revision keeps the chart and
+the images from drifting apart.
+
+### A14 — `valuesObject` cannot carry a null, and this chart needs two
+The gateway Application passes a raw `values:` string, like the mlflow one.
+
+**Why:** A9's sibling. Argo's `valuesObject` round-trips through JSON and drops
+nulls. The gateway chart defaults to `podSecurityContext.fsGroup: 1000` and
+`securityContext.runAsUser: 1000`, both of which `restricted-v2` rejects, and
+nulling them in `valuesObject` renders a manifest with the nulls stripped — the
+defaults come back and the StatefulSet sits at `ProgressDeadlineExceeded`
+behind a green Application. In a values file Helm's coalesce deletes a null key,
+and a raw string is passed through as `-f`.
+
+Nulling `runAsUser` alone keeps the rest of the chart's `securityContext`
+(`runAsNonRoot`, dropped capabilities, seccompProfile), because coalesce merges
+the maps rather than replacing them.
+
+### A15 — The sandbox policy and the agent config must name one host, enforced at render
+`components/openshell-tenant` derives both from one helper and `fail`s the
+render if an explicitly set `maas.apiBase` names a different host.
+
+**Why:** the policy allowlists the host; the config is what OpenClaw dials. If
+they differ, every symptom points away from the cause — the sandbox reaches
+Ready, the policy looks right, the config looks right, and every turn dies
+inside the supervisor at `connect()` with no mention of a model. Render time is
+the only place this can still be made loud.

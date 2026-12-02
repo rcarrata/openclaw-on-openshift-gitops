@@ -99,6 +99,45 @@ the checks in `HANDOFF.md`. When you write a hook, make the failure loud.
   `images.openclaw` each live in `cluster/`, `tenant/` and `components/seat/`.
   Changing one is a silent no-op. Grep for all of them.
 
+OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
+
+- A Helm chart rendered **from a git tag** can carry a placeholder
+  `appVersion`. OpenShell's is `0.0.0` in the tree, so every image tag defaults
+  to `0.0.0` and nothing pulls. Set `global.image.tag`. It covers the gateway,
+  the sandbox runtime and the supervisor — and the last two only bite when a
+  *sandbox* is created, so the gateway looks fine.
+- `OPENSHELL_GATEWAY` is a registered gateway's **name**, not a URL. Setting it
+  to the endpoint makes every command fail with
+  `Unknown gateway 'http://...'` *immediately after* `gateway add` reported
+  success, which reads like the registration never happened.
+- The `oauth-proxy` imagestream in `openshift` has **only the tag `v4.4`**;
+  there is no `latest`. `:latest` fails with `manifest unknown`, which looks
+  like a registry problem. Check with
+  `oc get imagestream oauth-proxy -n openshift -o jsonpath='{.spec.tags[*].name}'`.
+- `oauth-proxy` wants a cookie secret of exactly 16, 24 or 32 bytes when
+  `pass_access_token` is on. `head -c 32 | base64` is **44** characters and the
+  proxy refuses to start; `head -c 24 | base64` is exactly 32.
+- A **host-networked router** (the default on bare metal, so on every RHDP
+  order) sends from the node, so its traffic is attributed to
+  `openshift-host-network`, not `openshift-ingress`. A NetworkPolicy naming
+  `openshift-ingress` by `kubernetes.io/metadata.name` drops it and the Route
+  answers **503 with a 2/2 pod and correct Endpoints**. Select on
+  `policy-group.network.openshift.io/ingress`, which labels both namespaces.
+- **A by-tag manifest read does not give you a pinnable digest.** Quay answers
+  by-tag with a deprecated schema-1 rendering even when `Accept` asks only for
+  v2/OCI, and that rendering's `docker-content-digest` is a different object:
+  pinning it gives `manifest unknown` while the tag pulls fine. Take the digest
+  from `/api/v1/repository/.../tag/` and re-fetch it **by digest**, checking the
+  content-type is oci/v2.
+- A StatefulSet pod stuck in `ImagePullBackOff` is **not** replaced by
+  `oc rollout restart` — it never became Ready, so the controller waits. Delete
+  the pod.
+- `openshell sandbox create` takes `--label`, not `--labels`.
+- A hook that needs to tell *forbidden* from *absent* does **not** need `list`.
+  A `get` of the named object already distinguishes them (Forbidden vs
+  NotFound), and withholding `list` is what makes a create-if-absent hook unable
+  to rotate a live secret by construction.
+
 ## Target platform
 
 RHDP orders are `platform=BareMetal` (CNV): **no cloud LoadBalancer, no DNS
