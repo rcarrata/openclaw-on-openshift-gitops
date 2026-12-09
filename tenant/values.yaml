@@ -172,6 +172,12 @@ openshell:
   namespace: "openshell"
   gatewayService: "openshell"
   gatewayPort: 8080
+  # FORWARDED FROM components.openshell.workspaceMode IN THE CLUSTER CHART, and
+  # it must keep matching it. It decides whether the tenant chart renders the
+  # per-namespace workspace prerequisites -- see
+  # components/openshell-tenant/values.yaml openshell.workspaceMode for what
+  # each kind of mismatch looks like.
+  workspaceMode: "shared"
 
 components:
   # OpenShell agent sandboxing for this tenant: its workspace on the central

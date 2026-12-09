@@ -53,6 +53,30 @@ openshell:
   namespace: "openshell"
   gatewayService: "openshell"
   gatewayPort: 8080
+  # MUST MATCH components.openshell.workspaceMode IN THE CLUSTER CHART. This
+  # copy does not decide anything on the gateway -- the gateway's own value
+  # does -- it only decides whether this chart renders
+  # templates/workspace-prereqs.yaml into the tenant namespace. So the two
+  # disagreeing is a real failure mode with two shapes:
+  #
+  #   gateway "operator", this "shared"  -> no ServiceAccount, Role or
+  #     RoleBinding in this namespace, and every sandbox here fails to
+  #     provision. Visible as ConfigurationPending, not as an RBAC error.
+  #   gateway "shared", this "operator"  -> four unused objects in the tenant
+  #     namespace. Harmless, and misleading to the next reader.
+  #
+  # The tenant Application is rendered by tenant/, which reads the same
+  # cluster value, so in a normal deployment they cannot drift. They can drift
+  # when this chart is installed by hand.
+  workspaceMode: "shared"
+  # The gateway's OWN ServiceAccount. In operator mode the RoleBinding above
+  # names it, so the gateway may act in this namespace from outside it.
+  gatewaySaName: "openshell"
+  # The ServiceAccount the gateway assigns to sandbox PODS. It has to exist in
+  # whichever namespace the pod lands in, which in operator mode is this one.
+  # The name is the gateway's `service_account_name`, so changing it here
+  # alone makes the sandbox pod unschedulable with no ServiceAccount.
+  sandboxSaName: "openshell-sandbox"
   # MUST MATCH THE GATEWAY'S MINOR. A 0.0.x CLI cannot drive a 0.1.x gateway:
   # it fails with "missing authorization header" and worse.
   cliVersion: "0.1.9"

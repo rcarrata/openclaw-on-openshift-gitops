@@ -876,9 +876,42 @@ spec:
           # Plaintext gRPC inside the cluster. The gateway has NO Route, is
           # fenced by a NetworkPolicy, and never leaves the cluster.
           disableTls: true
-          # ONE value for the whole gateway, which is why every tenant's
-          # sandboxes land here. See cluster/values.yaml.
+          # THE FALLBACK NAMESPACE, and with workspaceMode "shared" it is the
+          # only one -- which is why every tenant's sandboxes land here. See
+          # cluster/values.yaml and ADR A10.
           sandboxNamespace: {{ .Values.components.openshell.namespace | default "openshell" }}
+          drivers:
+            kubernetes:
+              # WHERE A TENANT'S SANDBOXES ACTUALLY RUN. "shared" puts all of
+              # them in sandboxNamespace above; "operator" maps each workspace
+              # onto a namespace that ALREADY exists and is on the allowlist
+              # below, which for this demo is the tenant's own namespace, so
+              # the seat's ResourceQuota and NetworkPolicies cover its claw
+              # again. "managed" is the third option and this repo does not use
+              # it: it would mint `openshell-<gateway>-<workspace>`, a THIRD
+              # namespace per seat that no seat chart owns.
+              #
+              # THE CHART MOVES THE RBAC FOR US, so do not hand-write any.
+              # templates/role.yaml is gated `eq workspaceMode "shared"` and
+              # templates/clusterrole.yaml adds the sandbox rules under
+              # `ne workspaceMode "shared"` -- read at v0.1.9. Switching the
+              # mode therefore deletes the namespaced Role and widens the
+              # ClusterRole in one sync.
+              #
+              # WHAT IT DOES NOT MOVE is the per-namespace prerequisites, which
+              # in "shared" mode this chart creates in sandboxNamespace via
+              # workspaceResources. Operator mode needs them in EVERY allowed
+              # namespace instead, which is what
+              # components/openshell-tenant/templates/workspace-prereqs.yaml
+              # renders per tenant.
+              workspaceMode: {{ .Values.components.openshell.workspaceMode | default "shared" | quote }}
+              {{- if eq (.Values.components.openshell.workspaceMode | default "shared") "operator" }}
+              # A LABEL SELECTOR, NOT A LIST, so no tenant has to be enumerated
+              # here and a new seat is allowed the moment its namespace exists.
+              # At least one of this and operatorNamespaceFile must be set when
+              # the mode is "operator", or the driver has no allowlist at all.
+              operatorNamespaceLabel: {{ .Values.components.openshell.operatorNamespaceLabel | quote }}
+              {{- end }}
           auth:
             # UNAUTHENTICATED, DELIBERATELY, and it is the one decision here
             # that looks wrong on paper.

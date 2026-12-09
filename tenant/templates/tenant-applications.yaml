@@ -458,6 +458,11 @@ spec:
           namespace: {{ .Values.openshell.namespace | quote }}
           gatewayService: {{ .Values.openshell.gatewayService | quote }}
           gatewayPort: {{ .Values.openshell.gatewayPort }}
+          # Decides whether this tenant's namespace gets the sandbox
+          # ServiceAccount, Role, RoleBinding and SSH NetworkPolicy that the
+          # gateway needs in order to place a sandbox pod HERE rather than in
+          # the platform namespace. Must match the gateway's own mode.
+          workspaceMode: {{ .Values.openshell.workspaceMode | quote }}
         maas:
           # Resolved here, not re-derived there.
           gatewayHost: {{ include "tenant.maasGatewayHost" . | quote }}

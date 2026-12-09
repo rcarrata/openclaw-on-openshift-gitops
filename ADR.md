@@ -170,10 +170,51 @@ expressible. The workspace is OpenShell's own tenancy primitive and four list
 RPCs accept an all-workspaces scope for platform admins, which is what makes
 one central page possible at all.
 
-The cost is real and is accepted: `server.sandboxNamespace` is one
-gateway-level value, so a tenant's `ResourceQuota` and its NetworkPolicies do
-not apply to its own sandboxes. What separates tenants is workspace membership
-plus the policy the supervisor enforces inside each sandbox.
+The cost was written here as unavoidable, and **that part was wrong.** Corrected
+below; the one-gateway decision above still stands.
+
+**Amendment — sandbox placement is configurable, in three ways.** The driver key
+is `workspace_mode` under `[openshell.drivers.kubernetes]`, not a
+`sandboxNamespace` scalar, and upstream documents three values:
+
+| value | placement |
+|---|---|
+| `shared` (default) | every workspace's sandboxes in one operator-owned namespace |
+| `managed` | one namespace per workspace, `openshell-{gateway_id}-{workspace}`, created by the driver |
+| `operator` | each workspace maps to a **pre-provisioned** namespace on an allowlist |
+
+This cluster runs the default. Measured in the live gateway's `gateway.toml`:
+`workspace_mode = "shared"` and `namespace = "openshell"`, which is why every
+sandbox pod lands there and why the paragraph above read as a hard limit.
+
+**`operator` is the mode this repo wants**, because it maps a workspace onto a
+namespace that already exists — the tenant's own. Two allowlist keys select it,
+and at least one must be set: `operator_namespace_label` (a `key=value`
+selector, e.g. `openshell.ai/workspace=true`) and `operator_namespace_file` (a
+JSON/YAML path, hot-reloaded). The tenant namespaces already carry
+`demo.redhat.com/application=openclaw-on-openshift`, so the selector has
+something to match without inventing a label.
+
+That would recover everything the old paragraph gave up: the seat's
+`ResourceQuota` would cover its own claw again, the tenant's NetworkPolicies
+would apply to it, and the per-seat reservation arithmetic in A20 would be
+bounded per namespace instead of pooling 250 seats into one. It also makes the
+MCP services same-namespace again, though A15's FQDN rule should stay as it is.
+
+**Not done, and not a small change.** `workspace_mode` is gateway-level, so it
+moves all 16 tenants at once, and upstream is explicit that the driver does
+**not** migrate existing sandboxes: they have to be deleted first. It also
+needs the CNI to enforce ingress and egress `NetworkPolicy` in every sandbox
+namespace (OVN-Kubernetes does) and cluster-scoped RBAC, which the chart
+already has through its `ClusterRoleBinding` in `managed` and `operator` modes.
+One more constraint falls out of it: in `operator` mode the workspace name has
+to equal the namespace, and `openshellTenant.workspace` hashes any namespace
+over 19 characters, so a longer tenant namespace would stop resolving. RHDP's
+`user-xxxxx-claws` is 16, so the standard naming fits and a longer one must not
+be introduced without changing that helper.
+
+The three modes are upstream documentation, not yet measured here. `shared` is
+the only one this cluster has run.
 
 ### A11 — The gateway is unauthenticated, and a NetworkPolicy stands in for auth
 `server.auth.allowUnauthenticatedUsers: true`, no Route, and a NetworkPolicy
