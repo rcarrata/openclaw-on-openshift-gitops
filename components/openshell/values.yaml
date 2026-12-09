@@ -97,6 +97,18 @@ networkPolicy:
   # from components/seat/templates/namespace.yaml.
   tenantNamespaceLabelKey: "demo.redhat.com/application"
   tenantNamespaceLabelValue: "openclaw-on-openshift"
+  # The label the OpenShell Kubernetes driver puts on namespaces IT creates in
+  # workspaceMode "managed". Not ours to choose -- read off a live
+  # driver-created namespace, which carried exactly:
+  #   openshell.ai/managed-by=openshell
+  #   openshell.ai/gateway-id=openshell
+  #   openshell.ai/sandbox-workspace=user-x87dt-claws
+  # The value is the gateway chart's fullname, so it moves if the gateway
+  # release is ever renamed. See netpol.yaml for why the fence needs it: without
+  # this source, managed mode brings up a sandbox whose supervisor cannot reach
+  # the gateway, and the only visible symptom is in the sandbox pod's log.
+  managedNamespaceLabelKey: "openshell.ai/managed-by"
+  managedNamespaceLabelValue: "openshell"
 
 toolsPod:
   # One pod carrying the pinned openshell CLI.

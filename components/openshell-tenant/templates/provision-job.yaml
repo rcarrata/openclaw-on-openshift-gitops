@@ -422,6 +422,48 @@ spec:
                   --env "OPENCLAW_SANDBOX_NAME=${S}" \
                   --env "OPENCLAW_SANDBOX_DIVISION=${DIVISION}" \
                   --env "HOME=/sandbox" \
+                  {{- if $.Values.tracing.enabled }}
+                  {{- /*
+                  TRACING HAS TO BE SET HERE, NOT IN sandbox-init.sh.
+
+                  sandbox-init.sh carries the same OTEL_* exports and the job
+                  delivers it, wiring it by appending a `.` line to .bashrc and
+                  .profile. That reaches an interactive `openshell sandbox exec`
+                  AND NOTHING ELSE, because the sandbox's main process is
+                    /.openshell/runtime/openshell-sandbox --bootstrap ...
+                  which starts openclaw directly. No login shell runs for it, so
+                  no rc file is read, so the long-lived gateway never saw any of
+                  them. --env puts them in the Sandbox podTemplate's container
+                  env, which is how MAAS_API_KEY and OPENCLAW_GATEWAY_TOKEN
+                  already reach openclaw, and it survives a pod recreate because
+                  the controller rebuilds the pod from that same podTemplate.
+
+                  MEASURED on cluster-z5spv 2026-12-09 and silent in every
+                  layer: the claw container carried 9 env vars and NOT ONE
+                  OTEL_*, while openclaw.json had diagnostics.otel.enabled
+                  true, so openclaw exported to its own default endpoint where
+                  nothing listens. A real turn that made an MCP tool call left
+                  otelcol_receiver_accepted_spans frozen at 210 -- the operator
+                  claw's spans, not the sandbox's. No error in the sandbox, the
+                  collector or the Application.
+
+                  NOT --env-from: none of these is a credential. headers is
+                  normally empty, and on the collector path the workspace and
+                  experiment headers are the collector's to set. If tracing ever
+                  needs a bearer token, that one value moves to --env-from so it
+                  stays out of the CLI arguments, as the MaaS key does.
+
+                  The values come from .Values.tracing, the SAME source
+                  config-configmap.yaml renders sandbox-init.sh from, so the two
+                  cannot drift.
+                  */}}
+                  --env "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{ $.Values.tracing.endpoint }}" \
+                  --env "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf" \
+                  --env "OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental" \
+                  --env "OTEL_SERVICE_NAME=openclaw-{{ include "openshellTenant.ns" $ }}" \
+                  --env "OTEL_RESOURCE_ATTRIBUTES=openclaw.namespace={{ include "openshellTenant.ns" $ }},openclaw.sandboxed=true" \
+                  --env "OTEL_EXPORTER_OTLP_TRACES_HEADERS={{ $.Values.tracing.headers }}" \
+                  {{- end }}
                   --label "demo.redhat.com/application=openclaw-on-openshift" \
                   --label "tenant=${TENANT_NS}" \
                   --label "agent=openclaw" \

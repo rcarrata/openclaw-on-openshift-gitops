@@ -46,6 +46,36 @@ spec:
         - namespaceSelector:
             matchLabels:
               {{ .Values.networkPolicy.tenantNamespaceLabelKey }}: {{ .Values.networkPolicy.tenantNamespaceLabelValue | quote }}
+        {{/*
+        THE THIRD SOURCE, AND MANAGED WORKSPACE MODE DOES NOT WORK WITHOUT IT.
+
+        In workspaceMode "managed" the Kubernetes driver creates one namespace
+        per workspace and puts the sandbox pod AND its supervisor there. The
+        supervisor is what dials the gateway, and a driver-created namespace
+        carries only OpenShell's own labels:
+          openshell.ai/managed-by=openshell
+          openshell.ai/gateway-id=<gateway_id>
+          openshell.ai/sandbox-workspace=<workspace>
+        It does NOT carry the demo label above, which is applied by
+        components/seat/templates/namespace.yaml to TENANT namespaces only. So
+        without this selector the fence blocks the supervisor and the sandbox
+        never comes up.
+
+        MEASURED, because the symptom points at the wrong layer: the supervisor
+        pod goes Failed with exit 1, and the sandbox pod -- which is Running and
+        looks fine -- logs
+          WARN openshell_sandbox::boundary_server::linux: Runtime-initiated
+          control cannot reach the supervisor; retrying
+        every 35 seconds. Nothing in that message mentions the gateway, the
+        namespace or a NetworkPolicy. Reproduced on cluster-z5spv 2026-12-09.
+
+        Scoped to managed-by rather than a bare namespaceSelector so only
+        namespaces this gateway created can reach it, and the selector is inert
+        in "shared" mode where no such namespace exists.
+        */}}
+        - namespaceSelector:
+            matchLabels:
+              {{ .Values.networkPolicy.managedNamespaceLabelKey }}: {{ .Values.networkPolicy.managedNamespaceLabelValue | quote }}
       ports:
         - protocol: TCP
           port: {{ .Values.openshell.gatewayPort }}
