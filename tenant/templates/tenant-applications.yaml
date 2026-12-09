@@ -54,6 +54,12 @@ spec:
           # flapping between two values.
           createNamespace: {{ .Values.seat.createNamespace }}
           createQuota: {{ .Values.seat.createQuota }}
+          # ONE KNOB, TWO APPLICATIONS. The seat chart reads this to skip the
+          # Claw CR and everything pointing at it; the openshell Application
+          # below reads the SAME value as console.enabled, so a seat can never
+          # end up with both an operator Console and a sandboxed one -- two
+          # URLs for one claw, one of them unsandboxed.
+          sandboxed: {{ .Values.seat.sandboxed }}
         cluster:
           appsDomain: {{ .Values.cluster.appsDomain | quote }}
         deployer:
@@ -461,6 +467,20 @@ spec:
           contextTokens: {{ .Values.maas.contextTokens }}
           maxTokens: {{ .Values.maas.maxTokens }}
           keySecretName: {{ .Values.maas.keySecretName | quote }}
+        cluster:
+          # Needed for the Console's public Route host. Not previously
+          # forwarded, because nothing in this component had a public hostname.
+          appsDomain: {{ .Values.cluster.appsDomain | quote }}
+        console:
+          # The same knob the seat reads as seat.sandboxed. See there.
+          enabled: {{ .Values.seat.sandboxed }}
+        tracing:
+          enabled: {{ .Values.tracing.enabled }}
+          # RESOLVED THROUGH THE SAME HELPER THE SEAT USES, so the sandboxed
+          # claw and the operator claw export to the same collector by
+          # construction rather than by two values that have to be kept equal.
+          endpoint: {{ include "tenant.traceEndpoint" . | quote }}
+          headers: ""
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ $ns }}

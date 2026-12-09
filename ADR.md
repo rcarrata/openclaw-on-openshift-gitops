@@ -187,6 +187,23 @@ made the same choice for the same reason. The absence of a Route is therefore
 a load-bearing part of the design, not an omission, and `verify-openshell.sh`
 asserts it.
 
+**Amended, and the amendment matters more than it reads.** Two things were
+measured after this was first written. First, "no Route" is load-bearing to a
+degree this entry understated: the gateway serves its full gRPC admin API on
+*every* hostname it answers, so Host-based routing does not isolate it. With
+zero credentials, `GetCurrentUser` returns `unauthenticated-local-dev` holding
+both `openshell-user` and `openshell-admin` with scope `openshell:all`, and
+`ListWorkspaces` returns every tenant on the cluster. One Route to that Service
+is cluster-wide sandbox admin on the internet, which is why A17 reaches the
+sandbox through a proxy that cannot speak gRPC rather than by publishing the
+gateway. Second, the claim that an authenticated gateway *cannot* be
+provisioned is too strong: the CLI carries `OPENSHELL_OIDC_CLIENT_SECRET`,
+`OPENSHELL_NO_BROWSER` and an OAuth2 `client_credentials` grant, none of which
+need a browser. The device flow is what the *interactive* login does, not the
+only thing available. Turning that into a provisioned, non-interactive
+credential is real work and nobody has done it — but it is work, not an
+impossibility, and this entry should not be read as closing the question.
+
 ### A12 — The Console runs `AUTH_DISABLED` behind `oauth-proxy`, not its own chart
 `components/openshell-console` is hand-rolled: the published image with
 `AUTH_DISABLED=true` bound to `127.0.0.1`, behind an OpenShift `oauth-proxy`
@@ -296,3 +313,131 @@ changed key is unrecoverable and recovery means discarding the stored
 credentials and recreating every sandbox that owned one. This Secret is
 therefore as un-rotatable as the JWT signing key in A11, and is protected the
 same way — by RBAC that cannot update it, not by a script that chooses not to.
+
+### A17 — A sandboxed claw is published through a Host-rewriting proxy, never by a Route to the gateway
+`components/openshell-tenant/templates/console.yaml`: an edge Route in the
+tenant's namespace to a one-container nginx that rewrites `Host` to the
+hostname the gateway minted for the sandbox's exposed service, and proxies
+nothing else.
+
+**Why a proxy at all:** the OpenShell runtime device-binds every listener to
+loopback. A server asking for `0.0.0.0:18789` appears in the pod netns as
+`0.0.0.0%lo:18789`, so the ingress router cannot reach it even with a
+NetworkPolicy allowing the node CIDR. `Route → Service → pod`, which is how
+the claw-operator publishes a claw, is therefore impossible for a sandbox —
+not discouraged, impossible. The supervisor boundary is the only way in, and
+the gateway's Host-based HTTP proxy is the only published path to it. But that
+proxy answers only on `<workspace>--<sandbox>--<service>.openshell.localhost:8080`,
+which no browser can send to a public HTTPS URL. Rewriting one header is the
+whole job.
+
+**Why this is safe when a Route to the gateway would not be:** four
+independent reasons, and the second is the one that does the work. The Route
+targets the proxy, so the router never reaches the gateway and A11's
+NetworkPolicy is untouched. nginx proxies HTTP/1.1 upstream, which
+structurally cannot carry gRPC — a protocol property, not a configuration
+one, so the unauthenticated admin API is unreachable rather than merely
+unexposed. There is an explicit `403` on `/openshell.v1.*` as belt and braces.
+And the proxy pins exactly one `Host`, so one sandbox service is reachable
+through it and no other. Measured end to end through the public Route: the
+Console loads, and `POST /openshell.v1.OpenShell/ListWorkspaces` returns 403
+with zero workspace names in the body.
+
+**Where it lives, and that is not cosmetic:** the tenant namespace, not
+`openshell`. The tenant AppProject permits only the tenant namespace pattern
+and the Argo namespace, so an Application writing into `openshell` is rejected
+with "not permitted in project". Keeping it here also means the tenant's own
+ResourceQuota applies to it and Argo prunes it with the rest of the tenant. It
+can still reach the gateway because tenant namespaces carry
+`demo.redhat.com/application: openclaw-on-openshift`, which is exactly what
+A11's policy admits on 8080.
+
+**The cost, stated plainly:** one more Deployment per seat, and a header
+rewrite is a thing a reader has to understand before the request path makes
+sense. A single shared proxy routing by `Host` would remove the per-seat pod;
+per-seat was chosen so a mistake lands on one attendee.
+
+### A18 — The sandboxed claw needs no NetworkPolicy to reach the collector, and must not have one
+`components/openshell-tenant` ships an MLflow rule in the sandbox *policy* and
+no Kubernetes NetworkPolicy, which is the opposite of
+`components/seat/templates/tracing-egress.yaml`.
+
+**Why:** a sandbox workload pod has no direct egress at all.
+`openshell-sandbox-workloads` declares `policyTypes: [Ingress, Egress]` and
+then lists no egress rules, which denies egress outright; the per-pair
+`os-control-<uuid>` policy adds exactly one exception, port 5500 to its own
+supervisor. Every outbound connection the agent makes is therefore made *by*
+the supervisor, and `openshell-sandbox-supervisors` carries `egress: [{}]` —
+unrestricted. So the network path to the collector already exists, and the
+only thing that ever blocked it was the supervisor's L7 policy. The seat needs
+its NetworkPolicy because the operator's claw is an ordinary pod with its own
+egress; a sandbox is not.
+
+**Why "must not" rather than "need not":** adding the equivalent here would
+select pods whose egress is already fully mediated. It would change nothing,
+and it would read to the next person as the thing that makes tracing work —
+sending them to the wrong layer the next time a span goes missing. The honest
+check for this is a counter on the collector
+(`otelcol_receiver_accepted_spans`), never the absence of errors, because a
+missing egress rule is silent at every other layer: the model answers happily
+and the spans simply never arrive.
+
+### A19 — One claw per seat, and the policy contrast moved from two sandboxes to two seats
+`components/openshell-tenant` provisions a single sandbox named `claw`, and
+`seat.sandboxed` turns off the claw-operator path for that seat.
+
+**Why:** the earlier shape gave every tenant two sandboxes, `openclaw-open`
+and `openclaw-secured`, identical but for their egress policy. That showed the
+contrast inside one tenant, but it also meant the sandboxes sat *beside* the
+claw the attendee actually used, which was unsandboxed — so the demo's claim
+and the demo's substance were different things, and nobody ever chatted with
+the sandboxed pair. Making the attendee's own claw the sandboxed one fixes
+that; keeping both would have given one attendee three claws.
+
+The contrast did not go away, it moved up a level: seats render different
+policies, so two attendees side by side carry it. That is also the truer
+story — Developers and Credit are different people, not one person with two
+claws — and the layer-7 beat is unchanged, because it lives in the policy
+files, which are untouched.
+
+**The cost, stated plainly:** a single-seat demo can no longer show both
+postures without a second seat, and the `openclaw-open` / `openclaw-secured`
+names that appear in older runbooks are gone. `seat.sandboxed` is a cutover
+tool and not a supported two-path configuration: when the default flips, the
+flag and the operator path go together.
+
+### A20 — A sandbox's CPU and memory are a reservation, so they are sized as one
+`openshell.sandboxCpu` is `1` and `openshell.sandboxMemory` is `1536Mi`, and
+both are passed to `sandbox create --cpu/--memory`.
+
+**Why these are not just limits.** `sandbox create --help` calls `--cpu` a "CPU
+limit", and that is incomplete. Read back off the Sandbox CR the command
+produces, the agent container carries `requests{cpu,memory}` equal to
+`limits{cpu,memory}`. One flag sets both, and there is no flag that sets them
+apart.
+
+That settles a question this repo previously had open in the other direction.
+A sandbox used to get no resources at all — requests and limits both unset on
+all four live sandboxes — which is why they all piled onto one control-plane
+node while both workers sat idle. These two flags fix that completely, and the
+`LimitRange` on the platform namespace that was written down as the follow-up
+for requests is **not needed** and should not be added for that reason.
+
+**What it costs.** The claw-operator's Deployment reserves little and allows a
+lot: requests 100m / 768Mi against limits 2 / 4Gi. That shape cannot be
+expressed here, so one number has to be both a reservation small enough to
+repeat per seat and a ceiling large enough to be safe. `--cpu 2` failed the
+first half outright: the pod never scheduled on cluster-z5spv, with "0/5 nodes
+are available: 2 Insufficient memory, 5 Insufficient cpu", because the nodes
+were already 84-96% requested. A claw serving its Console measures 6m CPU and
+374Mi, so `1` is roughly 160x observed use and still 10x what the operator
+reserved, and `1536Mi` is about 4x observed and 2x the operator's reservation.
+
+**The consequence to accept deliberately,** because it compounds with A10's
+single namespace: a reservation per seat is a reservation times the number of
+seats. At 250 seats this is 250 cores and ~375Gi requested in one namespace,
+for processes that each use a few milli-cores. The number can be lowered, but
+only against measured node headroom, and lowering CPU trades startup time —
+the image loads 70 extensions — for density. The pod is **Burstable** rather
+than Guaranteed in any case, because the two init containers carry no
+resources and the CLI offers no way to reach them.

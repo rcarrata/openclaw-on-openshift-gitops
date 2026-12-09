@@ -37,7 +37,8 @@ Consequences worth knowing before copying anything between them:
 
 ## Vendored content
 
-`claw_skills/`, `workspace-templates/`, `helm/` and `broker-pg/` are
+`components/openshell-tenant/files/claw_skills/`,
+`components/openshell-tenant/files/workspace-templates/`, `helm/` and `broker-pg/` are
 copied from the demo repo so this repo is self-contained — the skills
 injection hook fetches them from *this* repo at the Application's own
 revision. They have to be re-synced by hand when the demo repo changes.

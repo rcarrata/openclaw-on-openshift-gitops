@@ -278,6 +278,144 @@ OpenShell add-on, all measured on cluster-dm7hf 2026-12-02:
   every sandbox that owned one. That is why both key hooks grant `create` and
   not `update` -- the RBAC, not the script, is what makes a re-sync safe.
 
+- **An OpenShell sandbox device-binds every listener to loopback, so a Service
+  can never reach one.** A server asking for `0.0.0.0:18789` shows up in the pod
+  netns as `0.0.0.0%lo:18789`. The container has a normal `eth0` and normal
+  routes, so everything looks reachable and nothing is: `curl` from the router
+  exits 7 even with a NetworkPolicy allowing the node CIDR. `Route -> Service ->
+  pod`, the way the claw-operator publishes a claw, is **impossible** for a
+  sandbox -- the supervisor boundary is the only door. See ADR A17.
+
+- **A sandbox workload pod has NO direct network egress, so do not go looking
+  for a NetworkPolicy to fix.** `openshell-sandbox-workloads` sets
+  `policyTypes: [Ingress, Egress]` with no `egress:` key, which denies egress
+  outright; the per-pair `os-control-<uuid>` policy allows exactly 5500 to its
+  own supervisor. Every outbound connection is made by the SUPERVISOR, which
+  has `egress: [{}]`. So a host the agent cannot reach is an L7 **policy** gap,
+  not a NetworkPolicy gap, and the gateway's policy advisor is where the
+  evidence is. See ADR A18.
+
+- **The OpenClaw config schema is not a superset across versions -- it moves in
+  both directions.** Measured by adding one key at a time to an otherwise-valid
+  config in a live sandbox: 2026.6.35 rejects `agents.ownership`,
+  `agents.entries` and `agents.defaults.systemAgent` (all of which 9.8
+  required), while 9.8 rejects `agents.defaults.memorySearch` (which 6.35
+  accepts). 6.35 wants `agents.list` with an explicit `id` per entry and does
+  **not** migrate `entries` -- it refuses the whole file, so the agent starts
+  with no config at all. **Changing `openshell.sandboxImage` means changing the
+  agents block in the same commit.** The only check that catches this is
+  `openclaw config validate`: `--version` never reads the config and
+  `openclaw doctor` does not report schema errors either.
+
+- **`openclaw` reads both of its secrets from the environment, so neither
+  belongs in a file.** `${MAAS_API_KEY}` is interpolated into
+  `models.providers.openai.apiKey`, and the gateway token is read straight from
+  `OPENCLAW_GATEWAY_TOKEN` -- the operator's own config sets only
+  `gateway.auth.mode` and takes the value from a Secret. Both travel via
+  `sandbox create --env-from`, which reads this process's environment, so
+  neither ever appears in argv, in `ps`, or in the gateway's access log.
+
+- **`openshell sandbox create` has the flags that fix the things people assume
+  are missing.** `--cpu` / `--memory` (a sandbox otherwise has NO requests and
+  NO limits), `--restart-policy never|on-failure|always` (the default is
+  `never`, which is exactly why every sandbox pod reads
+  `restartPolicy: Never` -- it is an unset option, not a limitation), `--expose`,
+  and a trailing `-- <command>` that becomes the canonical main process. Use the
+  trailing command for anything that must survive a pod recreate: the controller
+  REPLACES the pod rather than restarting the container, so a process started
+  afterwards with `sandbox exec` is gone for good. `--upload` cannot be combined
+  with a trailing command, which rules out using it for a long-running workload.
+
+- **`sandbox upload` cannot work from the hook pod at all.** It uses an SSH
+  transport and needs an ssh client in the *calling* pod; `openshift/cli` has
+  none, so it fails with `upload SSH transport failed: No such file or directory
+  (os error 2)` and, at create time, with the more misleading `failed to inspect
+  upload destination`. Neither is about the destination. Use base64 over
+  `sandbox exec` -- `put_file()` in `provision-job.yaml` already does it, with
+  an exact byte-count check because a truncated redirect leaves a short but
+  non-empty file that `test -s` happily passes.
+
+- **There is no `openshell sandbox logs`.** The subcommands in CLI 0.1.9 are
+  create/get/list/delete/stop/start/suspend/resume/exec/connect/upload/download/
+  ssh-config/provider/template. When the main process misbehaves, diagnose from
+  inside with `sandbox exec` (`ps -eo pid,comm`, `openclaw config validate`) and
+  from `sandbox get -o json`.
+
+- **A cross-namespace Service must be named the same way in the policy and in
+  the agent config, and the operator's config is NOT a template for a
+  sandbox's.** The claw-operator builds MCP URLs as bare `http://<service>:<port>/mcp`
+  because its claw is in the same namespace as the MCP Services. A sandbox runs
+  in the platform namespace, so a bare name does not even resolve -- it needs
+  the `<service>.<namespace>.svc.cluster.local` form, and the policy must
+  allowlist that exact string. Copying the operator's config into a sandbox
+  produces denials that name the bare host and point straight at the wrong
+  layer. ADR A15 is the rule; this is the way it gets broken.
+
+- **The default `*.apps` wildcard certificate covers ONE label.** A host like
+  `x.openshell.apps.<domain>` is served and every browser marks it Not Secure,
+  which reads as a TLS misconfiguration. Single-label hosts need no
+  `pkiInitJob` and no cert-manager, which is why this repo runs neither.
+
+- **`sandbox create --cpu/--memory` set a REQUEST as well as a limit, and the
+  help text does not say so.** `--help` calls `--cpu` a "CPU limit"; read back
+  off the Sandbox CR it produced, the agent container has
+  `requests{cpu,memory} == limits{cpu,memory}`. Two consequences. Good: these
+  flags fix the no-resources-at-all regression on their own, with no LimitRange
+  needed. Bad: there is no way to express the operator's shape (reserve 100m,
+  allow 2), so the number is a reservation, and `--cpu 2` could not schedule at
+  all on a cluster whose nodes were 84-96% requested -- "0/5 nodes are
+  available: 2 Insufficient memory, 5 Insufficient cpu". Size it as a
+  reservation, and measure node headroom before raising it. The pod still comes
+  out **Burstable**, not Guaranteed, because the two init containers
+  (`openshell-sandbox-bootstrap`, `workspace-init`) carry no resources and
+  nothing in the CLI reaches them.
+
+- **When a sandbox's main process exits, the POD IS DESTROYED, so its log goes
+  with it.** `--restart-policy always` does not restart the container in place:
+  the pod is replaced with a new UID (kubelet `restartCount` stays 0) and the
+  init containers run again. There is no `openshell sandbox logs`, and
+  `oc logs --previous` has no previous container to read because the pod itself
+  is gone. The only post-mortem is `sandbox get`: **`Last exit code` with a
+  climbing `Restart count`** means the process started and quit, which is a
+  completely different bug from one that never started. Do not plan a diagnosis
+  around `sandbox exec` either -- for most of the recreate cycle it refuses with
+  "sandbox is not ready (phase: Starting)".
+
+- **A sandboxed `openclaw gateway` exits 1 when `OPENCLAW_GATEWAY_TOKEN` is
+  empty**, with the config otherwise byte-identical. Measured both ways: no
+  variable, exit 1 on every restart; variable set via `--env-from`, 200 on
+  `127.0.0.1:18789`. So a token secret that mints empty looks exactly like a bad
+  config, and the symptom is a silent restart loop. Check the secret first.
+
+- **With the DEFAULT `--restart-policy never`, a sandbox that loses its main
+  process stays down for good.** It is not a crash-recovery setting that happens
+  to be off; it is the difference between a seat that comes back and a seat that
+  does not. The sandboxes created without it sit in `PodTerminated` / "Pod has
+  been terminated. Sandbox is not operational." and never return.
+
+- **An exposed service survives the recreate; the window it opens is a 502, not
+  a 404.** `service expose` registration lives in gateway state, not pod state,
+  so after a pod replacement it is still listed against the same minted
+  `<workspace>--<sandbox>--<service>` host and nothing has to re-expose it.
+  Measured through the gateway's HTTP proxy during a recreate: 502, 502, then
+  200 within about 15 seconds. A 404 there means the service NAME is wrong, so
+  the two failures are worth telling apart.
+
+- **The Console URL answers 200 with no credential at all, and that is not a
+  hole.** `openclaw gateway` is a *WebSocket* gateway: `/` and `/chat` are the
+  static Control UI, and guessed `/api/...` paths genuinely 404 rather than
+  being protected. Auth happens inside the socket -- the server's first frame is
+  `connect.challenge` with a nonce, and a client that cannot answer it is closed
+  with **1008**. So "200 with a token, non-200 without" is the wrong shape for a
+  health check; accept 200/401/403 and test the admin API separately.
+
+- **`--env` and `--env-from` print a credential warning, and it is accurate.**
+  The CLI flags any value that looks like a secret and points at `providers`
+  instead, because anything passed this way is readable by the agent inside the
+  sandbox. The chart accepts that for the MaaS key and the gateway token -- the
+  claw it replaces also had both in its pod environment -- but a provider is the
+  upstream answer if that ever needs to stop being true.
+
 ## Target platform
 
 RHDP orders are `platform=BareMetal` (CNV): **no cloud LoadBalancer, no DNS

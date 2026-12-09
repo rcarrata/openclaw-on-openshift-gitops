@@ -112,3 +112,59 @@ model being down.
 {{- printf "https://%s/v1" $host -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The public host of this tenant's sandboxed OpenClaw Console.
+
+ONE DNS LABEL, AND THAT IS NOT COSMETIC. The default ingress wildcard
+certificate covers `*.apps.<domain>`, which matches ONE label only -- so a
+two-label host such as `<ws>--<sb>--ui.openshell.apps.<domain>` is served but
+every browser marks it Not Secure. That was measured: the same Route under a
+single-label host verified clean with no extra certificate work, no pkiInitJob
+and no certManager, which is why this chart needs none of them.
+
+Capped at 63 characters because a DNS-1123 label is, and a tenant namespace can
+already be 63 on its own.
+*/}}
+{{- define "openshellTenant.consoleHost" -}}
+{{- if .Values.console.host -}}
+{{- .Values.console.host -}}
+{{- else -}}
+{{- $label := printf "%s-claw" (include "openshellTenant.ns" .) | trunc 63 | trimSuffix "-" -}}
+{{- printf "%s.%s" $label (required "set cluster.appsDomain or console.host" .Values.cluster.appsDomain) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The MLflow collector host the policy allowlists -- DERIVED FROM THE ENDPOINT THE
+AGENT ACTUALLY DIALS, for the same reason as openshellTenant.apiBase.
+
+ADR A15 applies here exactly as it does to the model: the policy allowlists a
+host and port, and tracing.endpoint is what the exporter actually connects to.
+Two places, one truth. If they differ the agent answers happily and every span
+dies at connect(), which looks like a collector problem and is not one.
+
+So both are PARSED OUT of tracing.endpoint rather than configured twice. There
+is no third place to keep in step: unlike the seat, the sandbox needs no
+NetworkPolicy, because a workload pod's egress is entirely mediated by its
+supervisor -- see tracing in values.yaml for the measurement.
+*/}}
+{{- define "openshellTenant.collectorHost" -}}
+{{- $url := required "set tracing.endpoint when tracing.enabled" .Values.tracing.endpoint -}}
+{{- $hostPort := $url | trimPrefix "https://" | trimPrefix "http://" | splitList "/" | first -}}
+{{- splitList ":" $hostPort | first -}}
+{{- end -}}
+
+{{/*
+The collector's port, parsed from the same endpoint. Defaults to 4318 because
+that is the OTLP http/protobuf port and the endpoint is required to be one.
+*/}}
+{{- define "openshellTenant.collectorPort" -}}
+{{- $hostPort := .Values.tracing.endpoint | trimPrefix "https://" | trimPrefix "http://" | splitList "/" | first -}}
+{{- $parts := splitList ":" $hostPort -}}
+{{- if gt (len $parts) 1 -}}
+{{- index $parts 1 -}}
+{{- else -}}
+4318
+{{- end -}}
+{{- end -}}

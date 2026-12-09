@@ -147,6 +147,45 @@ mcp_servers:
 {{- end }}
 {{- end -}}
 
+{{- define "policy.tracingRule" -}}
+{{- if .Values.tracing.enabled }}
+# The MLflow collector this tenant's agent exports traces to.
+#
+# THE OBSERVABILITY BEAT NEEDS AN EGRESS RULE LIKE EVERYTHING ELSE, and this one
+# was missing long enough to be worth recording how it showed up. The sandboxed
+# claw answered normally, MLflow stayed empty, and the only evidence anywhere
+# was the gateway's own policy advisor offering a pending candidate rule:
+#
+#   allow_openclaw_mlflow_collector_openclaw_tracing_svc_cluster_local_4318
+#   binary /usr/local/bin/node, 9 denied connections, review required
+#
+# Nothing in the agent, the config or MLflow said a word. That is the shape of
+# every missing rule in this file: the model is happy and the side effect is
+# gone. So the check for this is a COUNTER on the collector
+# (otelcol_receiver_accepted_spans), never the absence of errors.
+#
+# CROSS-NAMESPACE AND SO ALSO A NetworkPolicy, which is the part that differs
+# from the seat. components/seat/templates/tracing-egress.yaml is enough for the
+# operator's claw because it runs in the tenant namespace; a sandbox runs in the
+# platform namespace, so it needs this rule AND templates/tracing-egress.yaml.
+# Two layers, and either one alone is silent.
+#
+# node ONLY, not curl or git: the OTLP exporter is in-process. It is listed via
+# policy.binaries anyway, because narrowing it here would be the only place in
+# this file that does so and the next person would read the difference as
+# meaningful.
+mlflow_collector:
+  name: "MLflow collector (in-cluster)"
+  endpoints:
+    - host: {{ include "openshellTenant.collectorHost" . | quote }}
+      port: {{ include "openshellTenant.collectorPort" . }}
+      protocol: rest
+      enforcement: enforce
+      access: full
+  {{- include "policy.binaries" . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
 {{- define "policy.commonRules" -}}
 {{- if .Values.policy.npmRegistry }}
 # Package installs are normal agent work; blocking them makes the sandbox
@@ -246,4 +285,5 @@ to the policies and forgotten here.
 {{ include "policy.githubRule" (dict "access" "read-write" "root" .) }}
 {{ include "policy.commonRules" . }}
 {{ include "policy.mcpRules" . }}
+{{ include "policy.tracingRule" . }}
 {{- end -}}

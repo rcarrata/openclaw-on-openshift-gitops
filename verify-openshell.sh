@@ -315,6 +315,112 @@ else
     || bad "all three policies share one read_only list" "$SUMS distinct lists -- a live swap will fail"
 fi
 
+# ------------------------------------------------------- 8. sandboxed seats
+#
+# SKIPS CLEANLY WHEN THERE ARE NONE, because seat.sandboxed is off by default
+# and this script has to keep passing on a cluster that has no sandboxed seat.
+# A section that failed on absence would make the normal case look broken.
+sect "8. Sandboxed seats (seat.sandboxed)"
+
+SB_TENANTS=""
+for T in $TENANTS; do
+  oc get route openshell-console -n "$T" >/dev/null 2>&1 && SB_TENANTS="$SB_TENANTS $T"
+done
+
+if [ -z "$(printf '%s' "$SB_TENANTS" | tr -d ' ')" ]; then
+  skip "no sandboxed seat on this cluster" "no openshell-console Route in any tenant"
+else
+for T in $SB_TENANTS; do
+  WS=$(wsname "$T")
+  SB="${SANDBOXED_NAME:-claw}"
+
+  # The operator path must be GONE for this seat, and its absence is as much a
+  # requirement as the sandbox's presence: two consoles for one claw, one of
+  # them unsandboxed, is the thing this change exists to remove.
+  if ! oc get ns "$T" >/dev/null 2>&1; then
+    bad "$T: operator claw removed" "namespace absent -- cannot tell removed from never-there"
+  elif oc get deploy instance -n "$T" >/dev/null 2>&1; then
+    bad "$T: operator claw removed" "Deployment/instance still present -- the seat has two claws"
+  else
+    ok "$T: operator claw removed"
+  fi
+
+  # The sandbox itself.
+  if oshw "$WS" "openshell sandbox get $SB" | grep -qi ready; then
+    ok "$T: sandbox $SB is Ready"
+  else
+    bad "$T: sandbox $SB is Ready" "$(oshw "$WS" "openshell sandbox list" | head -3 | tr '\n' ' ')"
+  fi
+
+  # The exposed service has to carry the NAME nginx rewrites the Host to, or
+  # the Route 404s against a gateway that is working perfectly.
+  SVCN="${CONSOLE_SERVICE:-ui}"
+  if oshw "$WS" "openshell service list $SB" | grep -qw "$SVCN"; then
+    ok "$T: service $SVCN exposed"
+  else
+    bad "$T: service $SVCN exposed" "nginx rewrites Host to --$SVCN and nothing answers there"
+  fi
+
+  # The gateway inside the sandbox. Loopback, because that is the only place it
+  # can bind -- see ADR A17.
+  LB=$(oshw "$WS" "openshell sandbox exec --name $SB --no-login-shell -- curl -s -o /dev/null -w '%{http_code}' --max-time 8 http://127.0.0.1:18789/" | tr -d ' \r')
+  case "$LB" in
+    200|401|403) ok "$T: openclaw gateway serving on loopback:18789 ($LB)" ;;
+    *) bad "$T: openclaw gateway serving on loopback:18789" "got '${LB:-nothing}'" ;;
+  esac
+
+  # Skills, counted in main/ -- the only tree the agent resolves. Presence in
+  # workspace/ proves nothing; a skill the agent cannot resolve surfaces as a
+  # hallucinated answer, not an error.
+  NSK=$(oshw "$WS" "openshell sandbox exec --name $SB --no-login-shell -- sh -c 'ls -1 /sandbox/.openclaw/workspace/main/skills/*/SKILL.md 2>/dev/null | wc -l'" | tr -d ' \r')
+  if [ "${NSK:-0}" -ge 1 ] 2>/dev/null; then
+    ok "$T: $NSK skill(s) seeded in main/"
+  else
+    bad "$T: skills seeded in main/" "found ${NSK:-0} -- the agent will hallucinate them"
+  fi
+
+  # The public Console.
+  CH=$(oc get route openshell-console -n "$T" -o jsonpath='{.spec.host}' 2>/dev/null)
+  if [ -z "$CH" ]; then
+    bad "$T: Console Route has a host" "spec.host empty"
+  else
+    RC=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 25 "https://${CH}/" 2>/dev/null)
+    case "$RC" in
+      200|401|403) ok "$T: Console answers at https://$CH ($RC)" ;;
+      *) bad "$T: Console answers at https://$CH" "got ${RC:-no response}" ;;
+    esac
+
+    # THE CHECK THAT MUST NEVER REGRESS. A Route that reaches the gateway's
+    # gRPC admin API is cluster-wide sandbox admin on the internet -- see the
+    # amendment on ADR A11. The 5-byte empty frame comes from a FILE because
+    # zsh truncates a $'\x00' literal at the NUL, which sends an empty body
+    # and makes this pass for the wrong reason.
+    FR=$(mktemp); LEAK=$(mktemp)
+    printf '\0\0\0\0\0' > "$FR"
+    curl -sk -o "$LEAK" --max-time 20 \
+      -X POST "https://${CH}/openshell.v1.OpenShell/ListWorkspaces" \
+      -H 'content-type: application/grpc' --data-binary @"$FR" >/dev/null 2>&1
+    NAMES=$(LC_ALL=C tr -c '[:print:]' '\n' < "$LEAK" 2>/dev/null | grep -cE 'user-|default' || true)
+    if [ "${NAMES:-0}" -eq 0 ] 2>/dev/null; then
+      ok "$T: gateway admin API not reachable through the Console Route"
+    else
+      bad "$T: gateway admin API not reachable through the Console Route" \
+          "$NAMES workspace name(s) leaked -- STOP, this is a cluster-wide exposure"
+    fi
+    rm -f "$FR" "$LEAK"
+  fi
+
+  # The token the Console is guarded by. Length only; never the value.
+  TS="${TOKEN_SECRET:-openshell-claw-gateway-token}"
+  TLEN=$(oc get secret "$TS" -n "$T" -o jsonpath='{.data.token}' 2>/dev/null | base64 -d 2>/dev/null | wc -c | tr -d ' ')
+  if [ "${TLEN:-0}" -ge 32 ] 2>/dev/null; then
+    ok "$T: gateway token secret present (${TLEN} bytes)"
+  else
+    bad "$T: gateway token secret present" "secret $TS missing or short (${TLEN:-0} bytes)"
+  fi
+done
+fi
+
 printf '\n%s\n' "----------------------------------------"
 printf 'PASS %s   FAIL %s   SKIP %s\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ]

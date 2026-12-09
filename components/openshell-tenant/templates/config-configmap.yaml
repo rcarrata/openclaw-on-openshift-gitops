@@ -7,6 +7,12 @@ interpolates ${VAR} from the environment for apiKey -- and the sandbox gets
 that variable from `sandbox create --env-from`, never from a file. So every
 key in this ConfigMap is static, identical for every sandbox, and safe to read
 with a plain `oc get configmap`. The provisioning hook substitutes nothing.
+
+THE GATEWAY TOKEN IS THE SECOND SECRET THIS FILE DOES NOT HOLD, and it does not
+even need the ${VAR} trick: 6.35 reads it straight from OPENCLAW_GATEWAY_TOKEN,
+so the `gateway` block below declares only `auth.mode` and never a token. Both
+secrets reach the sandbox the same way, through `--env-from`, so `oc get
+configmap -o yaml` on this object stays safe to paste into a terminal.
 */}}
 {{- $model := .Values.maas.model }}
 {{- $modelKey := printf "openai/%s" .Values.maas.model }}
@@ -87,28 +93,34 @@ data:
       },
 
       // ---- agents ----------------------------------------------------------
+      //
+      // THIS BLOCK IS 2026.6.35 SHAPE, NOT 2026.9.8 SHAPE, and the two are
+      // mutually exclusive. The sandbox image moved to 6.35 for the otel
+      // extension (see openshell.sandboxImage), and 6.35 rejects three keys
+      // that 9.8 required. Measured in a live 6.35 sandbox by adding each key
+      // back to an otherwise-valid config, one at a time:
+      //
+      //   agents.ownership: "explicit"      -> rejected: agents: Invalid input
+      //   agents.entries: {...}             -> rejected: agents: Invalid input
+      //   agents.defaults.systemAgent       -> rejected: agents.defaults: Invalid input
+      //
+      // and `memorySearch`, which 9.8 rejected outright
+      // ("agents.defaults: Unrecognized key"), is ACCEPTED by 6.35 -- the
+      // operator's own 6.35 config sets it. So this is not a superset either
+      // way; going back to 9.8 means reverting all of it together.
+      //
+      // The shape below is the operator's live `operator.json` agents block,
+      // read off the running 6.35 claw, which is the only config proven to be
+      // accepted by this exact build.
       agents: {
-        // REQUIRED FOR A TWO-AGENT ROSTER. Without it the CLI refuses the
-        // config outright: "multi-agent rosters require
-        // agents.ownership=\"explicit\" or one legacy default=true marker".
-        ownership: "explicit",
         defaults: {
           model: { primary: {{ $modelKey | quote }}, fallbacks: [] },
           models: { {{ $modelKey | quote }}: { alias: {{ $model | quote }} } },
           workspace: {{ $ws | quote }},
-          // NO memorySearch HERE, although components/seat/templates/claw.yaml
-          // sets agents.defaults.memorySearch.enabled and the OPERATOR accepts
-          // it. The 2026.9.8 CLI rejects the whole file:
-          //   agents.defaults: Unrecognized key: "memorySearch"
-          // and then loads NONE of it -- the setup wizard reports "No key
-          // settings detected" and `openclaw` refuses to start. The operator
-          // path and the CLI path do not validate the same way, so a config
-          // that works in a Claw CR is not automatically valid here.
-          //
-          // systemAgent NAMES THE OWNER of ambient work. Without it a
-          // two-agent roster warns that heartbeats and model inspection have
-          // no owner, and `openclaw models list` refuses without --agent.
-          systemAgent: { agentId: "main" },
+          memorySearch: { enabled: false },
+          // The seeded tree carries neither, and OpenClaw otherwise spends a
+          // turn apologising for their absence on every new session.
+          skipOptionalBootstrapFiles: ["SOUL.md", "IDENTITY.md"],
         },
         // DECLARE BOTH, OR THE SEEDED SKILLS ARE INVISIBLE.
         //
@@ -121,14 +133,106 @@ data:
         //
         // This array is replaced wholesale, not appended to, so declaring only
         // one would drop the other.
-        // KEYED `entries`, NOT `list`. `agents.list` is the legacy shape; the
-        // validator silently migrates it ("Moved agents.list to keyed
-        // agents.entries"), so writing it directly avoids a rewrite on load.
-        entries: {
-          default: { name: "OpenClaw Assistant", workspace: {{ $ws | quote }} },
-          main:    { name: "OpenClaw Assistant", workspace: {{ $ws | quote }} },
+        //
+        // `list` WITH AN EXPLICIT id PER ENTRY is the 6.35 shape. The keyed
+        // `entries` map is 9.8's, and 6.35 does not migrate it -- it refuses
+        // the whole file, so the agent starts with no config at all.
+        list: [
+          { id: "default", name: "OpenClaw Assistant", workspace: {{ $ws | quote }} },
+          { id: "main",    name: "OpenClaw Assistant", workspace: {{ $ws | quote }} },
+        ],
+      },
+
+      // ---- the gateway that serves this sandbox's own web Console ----------
+      //
+      // CARRIES NO TOKEN, DELIBERATELY, and that is why this file can stay a
+      // ConfigMap. 6.35 reads the gateway token from the OPENCLAW_GATEWAY_TOKEN
+      // environment variable, exactly as the operator does -- its Deployment
+      // takes it from secret instance-gateway-token/token and its config sets
+      // only `auth.mode`. So the mode is declared here and the secret arrives
+      // via `sandbox create --env-from OPENCLAW_GATEWAY_TOKEN`.
+      //
+      // mode IS MANDATORY once a `gateway` block exists. Without it the
+      // gateway refuses to start at all:
+      //   "Gateway start blocked: existing config is missing gateway.mode.
+      //    Treat this as suspicious or clobbered config."
+      // which reads like corruption rather than a missing key.
+      //
+      // bind: loopback is not a limitation worked around, it is the truth. The
+      // OpenShell runtime device-binds every listener to loopback: a server
+      // asking for 0.0.0.0 appears in the pod netns as "0.0.0.0%lo:18789", so
+      // a Service can never reach it and `service expose` -- which exposes a
+      // LOOPBACK service by definition -- is the only published path in.
+      gateway: {
+        mode: "local",
+        bind: "loopback",
+        port: 18789,
+        auth: { mode: "token" },
+        // WITHOUT trustedProxies EVERY REQUEST THROUGH THE ROUTE IS 403
+        // `proxy_attribution_required`: OpenClaw refuses to attribute a
+        // forwarded request to a client it cannot place. The ranges cover the
+        // cluster and node networks the ingress router and the gateway sit on.
+        trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "127.0.0.1", "::1"],
+        controlUi: {
+          enabled: true,
+          // WITHOUT THIS, EVERY ATTENDEE HITS A PAIRING DIALOG. The Control UI
+          // otherwise demands a one-time per-browser approval run ON the
+          // gateway host (`openclaw devices approve <uuid>`), which nobody at a
+          // conference can do. The operator path sets exactly this key for the
+          // same reason, so this is parity, not a weakening: the door is still
+          // guarded by the gateway token.
+          dangerouslyDisableDeviceAuth: true,
+          // Both forms are required: the browser sends the public Route origin,
+          // and the gateway's own Host-proxy origin is what the UI's WebSocket
+          // reports. A missing origin fails as "Browser origin not allowed",
+          // which reads like a broken UI rather than a config gap.
+          allowedOrigins: [
+            {{ printf "https://%s" (include "openshellTenant.consoleHost" .) | quote }},
+            {{ printf "http://%s--%s--%s.openshell.localhost:%v" (include "openshellTenant.workspace" .) (first .Values.openshell.sandboxes).name .Values.console.serviceName (int .Values.openshell.gatewayPort) | quote }},
+          ],
         },
       },
+    {{- if .Values.tracing.enabled }}
+
+      // ---- tracing to the MLflow collector ---------------------------------
+      //
+      // BOTH HALVES ARE REQUIRED AND THEY CARRY DIFFERENT THINGS. This block
+      // turns tracing ON; the OTEL_* variables in sandbox-init.sh say WHERE to
+      // send it. Set one without the other and the agent exports nothing while
+      // reporting no error at all -- components/seat/templates/claw.yaml
+      // documents the same trap for the operator path.
+      //
+      // Egress for this is a THIRD thing: the sandbox policy rule
+      // (mlflow_collector in the policies ConfigMap). With the config and
+      // without the rule, every span dies at connect() and the agent says
+      // nothing. There is deliberately NO NetworkPolicy -- a workload pod has
+      // no direct egress at all, so the supervisor makes every outbound
+      // connection and already has unrestricted egress. See values.yaml.
+      diagnostics: {
+        enabled: true,
+        otel: {
+          enabled: true,
+          traces: true,
+          // MLflow ingests neither, and the collector is rendered without the
+          // receivers for them, so enabling these only produces export errors.
+          logs: false,
+          metrics: false,
+          protocol: "http/protobuf",
+          sampleRate: 1,
+          captureContent: {
+            enabled: true,
+            inputMessages: true,
+            outputMessages: true,
+            // The system prompt is large, static and identical for every
+            // session; shipping it per span is cost with no signal.
+            systemPrompt: false,
+            toolDefinitions: true,
+            toolInputs: true,
+            toolOutputs: true,
+          },
+        },
+      },
+    {{- end }}
     {{- if .Values.mcp.enabled }}
 
       // ---- tools -----------------------------------------------------------
@@ -203,6 +307,32 @@ data:
     # read-only image.
     export npm_config_prefix=/sandbox/.npm-global
     export PATH="/sandbox/.npm-global/bin:$PATH"
+{{- if .Values.tracing.enabled }}
+    # ---- the OTHER half of tracing --------------------------------------
+    #
+    # diagnostics.otel in openclaw.json turns tracing ON; these say WHERE.
+    # Neither works alone, and the failure is silent in both directions:
+    # config without endpoint exports to nowhere, endpoint without config
+    # exports nothing. components/seat/templates/claw.yaml carries the same
+    # pair for the operator path and the same warning.
+    #
+    # The exporter does NOT honour HTTP_PROXY, which is why the operator path
+    # needs a NetworkPolicy straight to the collector rather than a proxy
+    # rule. The sandbox needs no NetworkPolicy at all -- its egress is
+    # entirely mediated by the supervisor -- but it does need the policy rule.
+    # Verified either way by otelcol_receiver_accepted_spans moving, not by
+    # the absence of errors.
+    export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="{{ .Values.tracing.endpoint }}"
+    export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"
+    export OTEL_SEMCONV_STABILITY_OPT_IN="gen_ai_latest_experimental"
+    # Names the span source in MLflow. Without it every tenant's traces land
+    # under one indistinguishable service name.
+    export OTEL_SERVICE_NAME="openclaw-{{ include "openshellTenant.ns" . }}"
+    export OTEL_RESOURCE_ATTRIBUTES="openclaw.namespace={{ include "openshellTenant.ns" . }},openclaw.sandboxed=true"
+    # Normally empty: on the collector path the workspace and experiment-id
+    # headers are the collector's to set, not the sandbox's.
+    export OTEL_EXPORTER_OTLP_TRACES_HEADERS="{{ .Values.tracing.headers }}"
+{{- end }}
 
   # THE HEARTBEAT CONTROL IS INVERTED, and this is the most surprising fact in
   # the whole add-on: a MISSING workspace/HEARTBEAT.md ARMS the heartbeat, which

@@ -65,6 +65,12 @@ cluster:
 # The seat itself
 # ------------------------------------------------------------
 seat:
+  # Run this tenant's claw inside an OpenShell sandbox instead of on the
+  # claw-operator. ONE KNOB for both Applications: the seat chart skips its
+  # Claw CR, and components/openshell-tenant publishes the claw and its
+  # Console. See components/seat/values.yaml for what it costs and why it is
+  # a cutover setting rather than a per-seat choice.
+  sandboxed: false
   # Derived from claws.namespace when empty. Overriding is for running
   # this chart by hand outside a tenant order.
   namespace: ""
