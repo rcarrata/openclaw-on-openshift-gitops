@@ -196,18 +196,57 @@ data:
 
       // ---- tracing to the MLflow collector ---------------------------------
       //
-      // BOTH HALVES ARE REQUIRED AND THEY CARRY DIFFERENT THINGS. This block
-      // turns tracing ON; the OTEL_* variables in sandbox-init.sh say WHERE to
-      // send it. Set one without the other and the agent exports nothing while
-      // reporting no error at all -- components/seat/templates/claw.yaml
-      // documents the same trap for the operator path.
+      // FOUR THINGS ARE REQUIRED, AND MISSING ANY ONE OF THEM IS SILENT.
       //
-      // Egress for this is a THIRD thing: the sandbox policy rule
-      // (mlflow_collector in the policies ConfigMap). With the config and
-      // without the rule, every span dies at connect() and the agent says
-      // nothing. There is deliberately NO NetworkPolicy -- a workload pod has
-      // no direct egress at all, so the supervisor makes every outbound
-      // connection and already has unrestricted egress. See values.yaml.
+      //   1. plugins.entries.diagnostics-otel.enabled  -- below. The plugin
+      //      ships in the image DISABLED, so without this the diagnostics
+      //      block describes an exporter that was never loaded.
+      //   2. diagnostics.otel                          -- below. Turns tracing ON.
+      //   3. the OTEL_* environment                    -- says WHERE to send it,
+      //      set by `sandbox create --env` in provision-job.yaml.
+      //   4. the mlflow_collector policy rule          -- in the policies
+      //      ConfigMap, or every span dies at connect().
+      //
+      // There is deliberately NO NetworkPolicy: a workload pod has no direct
+      // egress at all, so the supervisor makes every outbound connection and
+      // already has unrestricted egress. See values.yaml and ADR A18.
+      //
+      // MEASURED on cluster-z5spv 2026-12-09, with 2, 3 and 4 all in place and
+      // only 1 missing: `openclaw plugins list` inside the sandbox showed
+      //   Diagnostics OpenTelemetry  diagnostics-otel  disabled
+      // the supervisor's OCSF log recorded NOT ONE connection to the collector
+      // while happily allowing MaaS and all three MCP servers in the same
+      // turn, and otelcol_receiver_accepted_spans never moved off 210.
+      // components/seat/templates/claw.yaml hit exactly this on the operator
+      // path and says so at its plugins block; the knowledge simply never made
+      // it into the sandbox config.
+      {{- /*
+      ENABLE IT IN THE CONFIG, NEVER BY INSTALLING IT. The operator path learned
+      this the expensive way: a plugin INSTALL resolves diagnostics-otel from
+      npm at the image tag, which for a custom tag is
+        Downloading diagnostics-otel@2026.6.35-mlflow-preview7... Package not found
+      and it took all three seats down on cluster-d6vfx. The plugin is already
+      in the image; this only flips it on.
+
+      diagnostics-prometheus is deliberately NOT enabled here. It is bundled in
+      preview8 too, but nothing scrapes a sandbox pod -- the ServiceMonitor in
+      components/seat targets the operator claw's Service -- so enabling it
+      would register instruments no collector reads.
+      */}}
+      plugins: {
+        entries: {
+          "diagnostics-otel": {
+            enabled: true,
+            hooks: {
+              // The exporter needs to read the conversation to attach prompt
+              // and completion content to the spans; captureContent below
+              // chooses WHAT of it travels.
+              allowConversationAccess: true,
+            },
+          },
+        },
+      },
+
       diagnostics: {
         enabled: true,
         otel: {
