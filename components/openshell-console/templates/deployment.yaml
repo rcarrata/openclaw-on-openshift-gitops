@@ -56,6 +56,11 @@ spec:
               value: {{ include "console.gatewayURL" . | quote }}
             - name: LOGOUT_URL
               value: {{ .Values.console.logoutURL | quote }}
+            # Turns on the Proposals tab. See values.yaml: without it the tab
+            # is empty however many hosts were denied, which looks like the
+            # audit trail is broken rather than a feature being off.
+            - name: FEATURE_DRAFT_POLICY
+              value: {{ .Values.console.featureDraftPolicy | quote }}
           # The image's own loopback self-check, copied from the upstream chart's
           # probes.*.dashboardCommand -- including its fallback to the old
           # binary name, because the two coexist across the 0.1 line.

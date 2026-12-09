@@ -41,6 +41,21 @@ console:
   port: 8080
   # Shown in the UI's sign-out. oauth-proxy's path, not oauth2-proxy's default.
   logoutURL: "/oauth2/sign_out"
+  # Policy proposals: the dashboard's "Proposals" tab. The console gates the
+  # draft-policy RPCs behind this one env var, and its own empty state is the
+  # only place that says so: "This dashboard was started with the draft-policy
+  # feature disabled, so no proposals are read."
+  #
+  # MEASURED on cluster-z5spv 2026-12-09, because the symptom points at the
+  # wrong layer: with this unset, the Proposals tab is empty for EVERY sandbox
+  # no matter how much was denied. Seat x87dt had six denied hosts in its
+  # supervisor log (openrouter.ai, www.bbc.co.uk, fanta.com, coca-cola.com and
+  # two more) and the tab still showed nothing, which reads as "denials are not
+  # being recorded" when they are. The recording never depended on this: the
+  # supervisor writes every decision to its OCSF log either way. This only
+  # decides whether the dashboard turns those denials into reviewable rule
+  # proposals.
+  featureDraftPolicy: true
 
 authProxy:
   # OpenShift's oauth-proxy, which speaks to the cluster's own OAuth server.
