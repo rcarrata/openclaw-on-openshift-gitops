@@ -1,0 +1,60 @@
+{{- if and .Values.console.enabled .Values.metrics.enabled }}
+{{/*
+Per-seat runtime metrics for a SANDBOXED seat.
+
+components/seat ships the operator-path equivalent and targets the Claw's
+own Service. A sandboxed seat has no Claw and no Service of its own, so
+this scrapes the per-tenant Console proxy instead -- the same nginx the
+attendee reaches, which already reverse-proxies the sandbox's HTTP server
+through the gateway. The metrics path is identical to the operator's
+because it is the same OpenClaw build serving it.
+
+WHY NOT SCRAPE THE SANDBOX POD. Two reasons, both discovered by trying:
+its only declared container port is 5500/sandbox-control, and its labels
+are `agents.x-k8s.io/sandbox-name-hash` plus `openshell.ai/boundary-pair`
+-- a content hash and a UUID, both of which change when the sandbox is
+recreated. There is no stable per-tenant label to select on, so a Service
+pointing at it would silently stop matching after any re-provision.
+
+THE SCRAPE LABEL IS NOT OPTIONAL. RHOAI's collector selects monitors by
+monitoring.opendatahub.io/scrape across all namespaces; without it the
+ServiceMonitor is valid, accepted, and never read. Same requirement the
+MaaS usage monitors have.
+
+Triage by symptom:
+  no target at all     -> ServiceMonitor rejected, or the scrape label is
+                          missing; check the prometheus-operator log in
+                          openshift-user-workload-monitoring
+  target present, up=0 -> the sandbox booted without the
+                          diagnostics-prometheus plugin, so the path 404s
+  target up, no series -> scraping the nginx itself rather than the claw;
+                          confirm the path, not the port
+*/}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: openshell-claw
+  namespace: {{ include "openshellTenant.ns" . }}
+  labels:
+    demo.redhat.com/application: "openclaw-on-openshift"
+    monitoring.opendatahub.io/scrape: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  endpoints:
+    - interval: {{ .Values.metrics.interval | quote }}
+      port: http
+      path: /api/diagnostics/prometheus
+      # The gateway answers 401 without this -- verified against the live
+      # Route, where the same request returns 200 with the header and the
+      # Control UI's own JSON without it.
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ .Values.console.tokenSecretName | quote }}
+          key: token
+  selector:
+    matchLabels:
+      app: openshell-console-proxy
+{{- end }}

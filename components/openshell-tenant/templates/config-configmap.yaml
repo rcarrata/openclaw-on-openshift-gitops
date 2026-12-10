@@ -228,10 +228,23 @@ data:
       and it took all three seats down on cluster-d6vfx. The plugin is already
       in the image; this only flips it on.
 
-      diagnostics-prometheus is deliberately NOT enabled here. It is bundled in
-      preview8 too, but nothing scrapes a sandbox pod -- the ServiceMonitor in
-      components/seat targets the operator claw's Service -- so enabling it
-      would register instruments no collector reads.
+      diagnostics-prometheus WAS deliberately off here, on the grounds that
+      nothing scrapes a sandbox pod. That reasoning was right and is now
+      obsolete: templates/servicemonitor.yaml scrapes the per-tenant Console
+      proxy, which already reverse-proxies the sandbox's own HTTP server, so
+      the same /api/diagnostics/prometheus the operator seat exposes is
+      reachable without touching the sandbox pod at all.
+
+      The pod itself cannot be scraped directly and that is worth writing
+      down, because it is the obvious thing to try. Its only declared port is
+      5500/sandbox-control, and its labels are a sandbox-name hash plus a
+      boundary-pair UUID -- both of which change when the sandbox is
+      recreated, so no stable selector exists to point a Service at.
+
+      This matters more than it looks once seat.sandboxed is the only path:
+      per-seat runtime metrics come entirely from this plugin, so leaving it
+      off turns the Grafana per-seat views into zero series rather than into
+      a smaller number.
       */}}
       plugins: {
         entries: {
@@ -244,6 +257,11 @@ data:
               allowConversationAccess: true,
             },
           },
+          {{- if .Values.metrics.enabled }}
+          "diagnostics-prometheus": {
+            enabled: true,
+          },
+          {{- end }}
         },
       },
 

@@ -385,3 +385,16 @@ skills:
 images:
   # oc, curl and bash. Same image the other hooks in this repo use.
   cli: "image-registry.openshift-image-registry.svc:5000/openshift/cli:latest"
+
+# Per-seat runtime metrics. components/seat does this for the operator path
+# with a ServiceMonitor on the Claw's Service; a sandboxed seat has neither,
+# so templates/servicemonitor.yaml scrapes the Console proxy instead and
+# templates/config-configmap.yaml turns the plugin on.
+#
+# ON by default, because once seat.sandboxed is the only path these ARE the
+# per-seat metrics -- off means the Grafana per-seat views show nothing at
+# all rather than less. Turn it off only if you are not running the RHOAI
+# monitoring stack.
+metrics:
+  enabled: true
+  interval: "30s"

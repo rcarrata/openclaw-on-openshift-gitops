@@ -479,6 +479,21 @@ spec:
         console:
           # The same knob the seat reads as seat.sandboxed. See there.
           enabled: {{ .Values.seat.sandboxed }}
+          # AUDIENCE-SHAPED, and that is a broker requirement rather than a
+          # cosmetic one. broker-pg derives the audience id for the WHOLE room
+          # from the first route's hostname:
+          #   const match = routes[0].public_host.match(/^claw-([a-z0-9]+)-/)
+          # (broker-pg/app.js). The component's own default host is
+          # <namespace>-claw, which does not match, so a sandboxed seat
+          # registered under it would give the broker audienceId = null and
+          # take the shared /<code> URL down for every tenant.
+          #
+          # Built from the same two values the seat's audience Route uses --
+          # audience.code and the user code -- so an attendee cannot tell a
+          # sandboxed seat from an operator one, and the broker does not have
+          # to care which it handed out. Still ONE DNS label, so the default
+          # *.apps wildcard certificate still matches.
+          host: {{ printf "claw-%s-%s.%s" (include "tenant.userCode" .) (include "tenant.userCode" .) .Values.cluster.appsDomain | quote }}
         tracing:
           enabled: {{ .Values.tracing.enabled }}
           # RESOLVED THROUGH THE SAME HELPER THE SEAT USES, so the sandboxed
